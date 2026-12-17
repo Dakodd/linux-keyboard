@@ -27,6 +27,8 @@ linux_keyboard/
   kde.py             org.kde.keyboard D-Bus: switch / follow the active KDE layout
   kwin.py            loads data/kwin_reserve.js into KWin over D-Bus (moves windows out of the dock's way)
   gesture.py         gesture (swipe) typing decoder: path vs. word templates + frequency prior
+  pointer_monitor.py reads pointer devices only (BTN_LEFT/BTN_TOUCH, never devices with letter keys)
+                     to show the keyboard on click/tap into an already focused field
   atspi_watcher.py   separate process: AT-SPI focus events -> JSON lines on stdout
   data/              layouts/*.json, dict/*.txt (frequency-ordered word lists), emoji.json
 packaging/           .desktop, autostart, icon, udev rule + modules-load for /dev/uinput

@@ -304,3 +304,69 @@ def test_drag_handle_and_grip_sizes(app):
     assert app.window.grip.width() == 48 and app.window.grip_row.height() == 48
     app.cfg.set("toolbar_height", 1.5)
     assert app.window.toolbar.handle.width() == int(51 * 1.6 * 2.0)
+
+
+# --------------------------------------------------- click / tap detection --
+def _bits(*codes):
+    b = bytearray(96)
+    for c in codes:
+        b[c // 8] |= 1 << (c % 8)
+    return bytes(b)
+
+
+def test_pointer_device_classification():
+    from linux_keyboard import pointer_monitor as pm
+    assert pm.is_pointer(_bits(pm.BTN_LEFT))                    # mouse
+    assert pm.is_pointer(_bits(pm.BTN_TOUCH))                   # touchscreen
+    assert not pm.is_pointer(_bits(pm.KEY_A, pm.KEY_SPACE))     # keyboard
+    assert not pm.is_pointer(_bits(pm.BTN_LEFT, pm.KEY_A))      # keyboard with a pointing stick: never read
+
+
+def test_pointer_monitor_emits_press(qtbot):
+    import os
+    import struct
+    from linux_keyboard.pointer_monitor import BTN_LEFT, EV_KEY, PointerMonitor
+    r, w = os.pipe()
+    os.set_blocking(r, False)
+    mon = PointerMonitor()
+    mon.add_fd("fake", r)
+    ev = struct.Struct("llHHi")
+    with qtbot.waitSignal(mon.pressed, timeout=2000):
+        os.write(w, ev.pack(0, 0, 2, 0, 5) + ev.pack(0, 0, EV_KEY, BTN_LEFT, 1) + ev.pack(0, 0, 0, 0, 0))
+    os.write(w, ev.pack(0, 0, EV_KEY, BTN_LEFT, 0))             # release: no signal
+    with qtbot.assertNotEmitted(mon.pressed, wait=200):
+        pass
+    mon.stop()
+    os.close(w)
+
+
+def test_click_into_focused_field_shows_keyboard(app, qtbot):
+    app.cfg.set("auto_show", True)
+    app.cfg.set("show_on_click", True)
+    app._on_focus_event({"event": "focus", "editable": True, "before": ""})
+    app.hide()                                      # user hid it manually
+    app._manual_hide_at -= 5
+    app._on_pointer_press()                         # later: click into the same field
+    qtbot.waitUntil(lambda: app.visible(), timeout=2000)
+    assert app.shown_by == "auto"
+
+
+def test_click_that_hides_does_not_reopen(app, qtbot):
+    app.cfg.set("auto_show", True)
+    app._on_focus_event({"event": "focus", "editable": True, "before": ""})
+    app.hide()
+    app._manual_hide_at -= 5
+    app._on_pointer_press()                         # the press of a tray / widget click ...
+    app.hide()                                      # ... that hides the keyboard right after
+    qtbot.wait(400)
+    assert not app.visible()
+
+
+def test_click_without_text_focus_does_nothing(app, qtbot):
+    app.cfg.set("auto_show", True)
+    app._on_focus_event({"event": "focus", "editable": False})
+    app.hide()
+    app._manual_hide_at -= 5
+    app._on_pointer_press()
+    qtbot.wait(400)
+    assert not app.visible()

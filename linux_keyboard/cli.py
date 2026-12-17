@@ -85,6 +85,9 @@ def diagnose():
         print(f"accessibility bus (org.a11y.Bus): NOT reachable ({exc}) — install/start at-spi2-core")
     reply = send("status")
     print(f"running instance: {json.dumps(reply, ensure_ascii=False) if reply else 'no'}")
+    if reply:
+        print(f"reserve space: {reply.get('reserve', '?')}")
+        print(f"show on click / tap: {reply.get('click', '?')}")
     ev = send("events")
     if ev:
         print(f"AT-SPI watcher: {ev.get('atspi')}  auto_show={ev.get('auto_show')} auto_hide={ev.get('auto_hide')}")

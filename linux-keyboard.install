@@ -2,5 +2,8 @@ post_install() {
   echo ">> Linux Keyboard: to type into native Wayland apps /dev/uinput access is used."
   echo ">> The udev rule is installed; load it now with:  sudo modprobe uinput && sudo udevadm trigger --sysname-match=uinput"
   echo ">> Start at login: enable 'Start at login' in the keyboard settings."
+  echo ">> Show the keyboard on click/tap into a focused field (reads mouse/touch devices, not keyboards):"
+  echo ">>   sudo cp /usr/share/linux-keyboard/71-linux-keyboard-pointer.rules /etc/udev/rules.d/"
+  echo ">>   sudo udevadm control --reload && sudo udevadm trigger --subsystem-match=input --action=change"
 }
 post_upgrade() { :; }

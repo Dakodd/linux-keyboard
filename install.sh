@@ -5,6 +5,8 @@
 #   ./install.sh --deps           also install Arch packages with pacman (asks for sudo)
 #   ./install.sh --autostart      start the keyboard at login (hidden until needed)
 #   ./install.sh --uinput-rule    allow typing into Wayland apps: udev rule for /dev/uinput (sudo)
+#   ./install.sh --click-rule     show the keyboard on click/tap into a focused field: read access
+#                                 to mouse/touchpad/touchscreen devices, not keyboards (sudo)
 #   ./install.sh --prefix DIR     install somewhere else (default: ~/.local)
 #   ./install.sh --no-plasmoid    do not install the Plasma widget
 #
@@ -13,7 +15,7 @@ set -euo pipefail
 
 SRC="$(cd "$(dirname "$0")" && pwd)"
 PREFIX="${HOME}/.local"
-DEPS=0 AUTOSTART=0 UINPUT=0 PLASMOID=1
+DEPS=0 AUTOSTART=0 UINPUT=0 PLASMOID=1 CLICK=0
 PLASMOID_ID="io.github.linuxkeyboard.toggle"
 ARCH_PKGS=(python python-pyqt6 python-xlib python-gobject at-spi2-core xdotool qt6-multimedia wl-clipboard)
 
@@ -23,8 +25,9 @@ while [ $# -gt 0 ]; do
     --deps) DEPS=1 ;;
     --autostart) AUTOSTART=1 ;;
     --uinput-rule) UINPUT=1 ;;
+    --click-rule) CLICK=1 ;;
     --no-plasmoid) PLASMOID=0 ;;
-    -h|--help) sed -n '2,13p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,15p' "$0"; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
   shift
@@ -130,6 +133,14 @@ if [ "$UINPUT" = 1 ]; then
   sudo udevadm control --reload
   sudo udevadm trigger --sysname-match=uinput || true
   echo "uinput-rule" >> "$MANIFEST"
+fi
+
+if [ "$CLICK" = 1 ]; then
+  say "Installing udev rule for reading pointer devices (needs sudo)"
+  sudo install -Dm644 "$SRC/packaging/71-linux-keyboard-pointer.rules" /etc/udev/rules.d/71-linux-keyboard-pointer.rules
+  sudo udevadm control --reload
+  sudo udevadm trigger --subsystem-match=input --action=change || true
+  echo "click-rule" >> "$MANIFEST"
 fi
 
 case ":$PATH:" in

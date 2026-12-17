@@ -328,6 +328,8 @@ class SettingsDialog(QDialog):
         f.addRow(self.check("auto_show", "Show automatically when a text field is focused (AT-SPI)"))
         f.addRow(self.check("auto_hide", "Hide automatically when focus leaves text fields"))
         f.addRow(self.check("show_on_caret", "Show again when clicking into a field that already has focus"))
+        f.addRow(self.check("show_on_click", "Show on any click / tap while a text field has focus "
+                                             "(reads mouse/touch devices only; needs install.sh --click-rule)"))
         f.addRow(self.check("auto_hide_manual", "Auto-hide also when the keyboard was opened manually"))
         f.addRow("Auto-hide delay:", self.spin("auto_hide_delay", 0, 5000, 100, " ms"))
         f.addRow(self.check("hide_on_enter", "Hide after Enter"))

@@ -3,7 +3,7 @@
 #
 #   ./uninstall.sh                remove the program installed by install.sh (keeps settings)
 #   ./uninstall.sh --purge        also remove settings, personal dictionaries and emoji history
-#   ./uninstall.sh --uinput-rule  also remove the /dev/uinput udev rule (sudo)
+#   ./uninstall.sh --uinput-rule  also remove the udev rules (/dev/uinput and pointer devices; sudo)
 #   ./uninstall.sh --prefix DIR   if you installed with --prefix
 set -euo pipefail
 
@@ -40,7 +40,7 @@ if [ -f "$MANIFEST" ]; then
         fi
         rm -rf "$PREFIX/share/plasma/plasmoids/$id"
         ;;
-      uinput-rule) UINPUT=1 ;;
+      uinput-rule|click-rule) UINPUT=1 ;;
       *) [ -e "$line" ] && rm -f "$line" && say "Removed $line" ;;
     esac
   done < "$MANIFEST"
@@ -60,7 +60,8 @@ fi
 
 if [ "$UINPUT" = 1 ]; then
   say "Removing udev rule (needs sudo)"
-  sudo rm -f /etc/udev/rules.d/70-linux-keyboard-uinput.rules /etc/modules-load.d/linux-keyboard-uinput.conf
+  sudo rm -f /etc/udev/rules.d/70-linux-keyboard-uinput.rules /etc/modules-load.d/linux-keyboard-uinput.conf \
+             /etc/udev/rules.d/71-linux-keyboard-pointer.rules
   sudo udevadm control --reload || true
 fi
 command -v update-desktop-database >/dev/null && update-desktop-database -q "$PREFIX/share/applications" 2>/dev/null || true

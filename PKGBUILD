@@ -34,6 +34,8 @@ SH
   install -Dm644 "$src/packaging/linux-keyboard.svg" "$pkgdir/usr/share/icons/hicolor/scalable/apps/linux-keyboard.svg"
   install -Dm644 "$src/packaging/70-linux-keyboard-uinput.rules" "$pkgdir/usr/lib/udev/rules.d/70-linux-keyboard-uinput.rules"
   install -Dm644 "$src/packaging/linux-keyboard-uinput.conf" "$pkgdir/usr/lib/modules-load.d/linux-keyboard-uinput.conf"
+  # optional, not active by default: copy to /etc/udev/rules.d to enable "show on click / tap"
+  install -Dm644 "$src/packaging/71-linux-keyboard-pointer.rules" "$pkgdir/usr/share/linux-keyboard/71-linux-keyboard-pointer.rules"
 
   local pid=io.github.linuxkeyboard.toggle
   install -dm755 "$pkgdir/usr/share/plasma/plasmoids"

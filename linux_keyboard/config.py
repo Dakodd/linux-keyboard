@@ -95,6 +95,7 @@ DEFAULTS = {
     "auto_hide": True,                 # hide when focus leaves text fields
     "auto_hide_delay": 600,            # ms
     "show_on_caret": True,             # show again when clicking into an already focused field
+    "show_on_click": True,             # show on click / tap while a text field has focus (needs --click-rule)
     "auto_hide_manual": True,          # auto-hide also when the keyboard was opened manually
     "show_on_start": False,
     "autostart": False,                # start at login (~/.config/autostart)

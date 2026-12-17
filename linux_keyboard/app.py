@@ -151,6 +151,9 @@ class KeyboardApp(QObject):
         self._hiding = False
         self._shown_at = 0.0
         self.atspi_events: list[str] = []
+        self._focused_editable = None     # last focus event: editable field info or None
+        self._manual_hide_at = 0.0
+        self.pointer = None
         self.qapp.clipboard().dataChanged.connect(self._clipboard_changed)
         self.cfg.on_change(self.on_config)
         self._setup_tray()
@@ -160,6 +163,7 @@ class KeyboardApp(QObject):
         self.kwin = None
         self.kwin_reports = []
         self.dbus_adaptor = make_dbus_adaptor(self)
+        self._setup_pointer()
         self._update_reserve()
         if getattr(args, "command", "") == "settings":
             QTimer.singleShot(0, lambda: self.open_settings(getattr(args, "arg", "")))
@@ -216,6 +220,8 @@ class KeyboardApp(QObject):
             self._update_bubble()
         if key in ("auto_show", "auto_hide", "*"):
             self._setup_atspi()
+        if key in ("auto_show", "show_on_click", "*"):
+            self._setup_pointer()
         if key in ("reserve_space", "*"):
             self._update_reserve()
         if key == "autostart":
@@ -249,8 +255,10 @@ class KeyboardApp(QObject):
         self._shown_at = time.monotonic()
         self._update_bubble()
 
-    def hide(self):
+    def hide(self, manual=True):
         self.hide_timer.stop()
+        if manual:
+            self._manual_hide_at = time.monotonic()
         self.shown_by = None
         if self.window.isVisible() and not self._hiding:
             self._hiding = True
@@ -562,7 +570,7 @@ class KeyboardApp(QObject):
 
     def status(self):
         return {"visible": self.visible(), "animating": self.window.animating(),
-                "reserve": self.reserve_state(),
+                "reserve": self.reserve_state(), "click": self.click_state(),
                 "gesture": self.window.view.gesture_word if self.window.view.swipe_mode == "gesture" else "", "mode": self.cfg.get("mode"),
                 "language": self.engine.lang_id, "page": self.engine.page,
                 "backend": self.backend.name, "atspi": self.atspi_state, "shown_by": self.shown_by,
@@ -581,6 +589,7 @@ class KeyboardApp(QObject):
             else "not available (not Plasma or org.kde.keyboard missing)",
             "AT-SPI auto show": self.atspi_state,
             "Reserve space": self.reserve_state(),
+            "Show on click / tap": self.click_state(),
             "Control socket": self.socket_path,
         }
 
@@ -654,6 +663,7 @@ class KeyboardApp(QObject):
         self._last_activity = time.monotonic()
 
     def _on_focus_event(self, ev):
+        self._focused_editable = ev if ev.get("editable") else None
         if ev.get("editable"):
             self.hide_timer.stop()
             self.engine.set_context(ev.get("before"), password=bool(ev.get("password")),
@@ -688,9 +698,44 @@ class KeyboardApp(QObject):
 
     def _auto_hide(self):
         if self._may_auto_hide():
-            self.hide()
+            self.hide(manual=False)
+
+    # ------------------------------------------------- click / tap detection --
+    def _setup_pointer(self):
+        want = bool(self.cfg.get("show_on_click")) and bool(self.cfg.get("auto_show"))
+        if want and self.pointer is None:
+            from .pointer_monitor import PointerMonitor
+            self.pointer = PointerMonitor(self)
+            self.pointer.pressed.connect(self._on_pointer_press)
+            self.pointer.start()
+        elif not want and self.pointer is not None:
+            self.pointer.stop()
+            self.pointer = None
+
+    def _on_pointer_press(self):
+        """A click or tap somewhere. If a text field keeps the focus after it, show the keyboard."""
+        if self.visible():
+            return                      # clicks on the keyboard itself, the tray, the widget...
+        pressed_at = time.monotonic()
+        QTimer.singleShot(250, lambda: self._check_click(pressed_at))
+
+    def _check_click(self, pressed_at):
+        if self.visible() or not self.cfg.get("auto_show"):
+            return
+        if self._manual_hide_at >= pressed_at - 0.3:
+            return                      # this click was the one that hid the keyboard
+        info = self._focused_editable
+        if info is None:
+            return
+        self.engine.set_context(None, password=bool(info.get("password")), terminal=bool(info.get("terminal")))
+        self.show(manual=False)
 
     # ---------------------------------------------------------------- exit --
+    def click_state(self) -> str:
+        if not (self.cfg.get("show_on_click") and self.cfg.get("auto_show")):
+            return "off"
+        return self.pointer.status() if self.pointer else "off"
+
     def reserve_state(self) -> str:
         if not self.cfg.get("reserve_space"):
             return "off (Settings → Window & visibility)"
@@ -722,6 +767,8 @@ class KeyboardApp(QObject):
 
     def cleanup(self):
         self.hide_timer.stop()
+        if getattr(self, "pointer", None) is not None:
+            self.pointer.stop()
         if getattr(self, "kwin", None) is not None:
             self.kwin.unload()
         try:
