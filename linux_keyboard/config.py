@@ -1,0 +1,159 @@
+"""Persistent settings (~/.config/linux-keyboard/settings.json)."""
+from __future__ import annotations
+
+import copy
+import json
+import os
+from pathlib import Path
+
+def config_dir() -> Path:
+    return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "linux-keyboard"
+
+
+def data_home() -> Path:
+    return Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share") / "linux-keyboard"
+
+DEFAULTS = {
+    # --- languages & layouts
+    "languages": ["en", "ru"],
+    "current_language": "en",
+    "sync_system_layout": True,        # switch the KDE/XKB layout together with the on-screen one
+    "text_input": "auto",              # auto | keycodes | unicode
+    "paste_shortcut": "auto",          # auto | ctrl+v | ctrl+shift+v | shift+insert
+
+    # --- preferences (HeliBoard "Preferences")
+    "number_row": False,
+    "number_hints": True,
+    "show_language_key": True,
+    "show_emoji_key": False,
+    "show_modifier_row": True,
+    "popup_on_keypress": True,
+    "sound_on_keypress": False,
+    "sound_volume": 0.4,
+    "long_press_delay": 350,           # ms
+    "key_repeat_delay": 400,           # ms
+    "key_repeat_interval": 50,         # ms
+    "double_tap_caps": 400,            # ms window for double tap to lock
+    "space_swipe": "cursor",           # cursor | language | off
+    "delete_swipe": True,              # swipe left on backspace deletes words
+    "sticky_modifiers": True,          # Ctrl/Alt/Win/Shift latch until next key
+
+    # --- text correction
+    "auto_capitalization": True,
+    "double_space_period": True,
+    "show_suggestions": True,
+    "auto_correct": False,
+    "learn_words": True,
+    "incognito": False,
+    "space_after_suggestion": True,
+
+    # --- toolbar
+    "show_toolbar": True,
+    "toolbar_keys": ["settings", "clipboard", "emoji", "nav", "fn", "numpad", "select_all",
+                     "copy", "paste", "undo", "redo", "mode", "hide"],
+    "clipboard_history": True,
+    "clipboard_history_size": 30,
+
+    # --- appearance
+    "theme": "dark",                   # light | dark | black | blue | custom
+    "custom_colors": {"background": "#202124", "key": "#3c4043", "functional": "#2d2f31",
+                      "text": "#e8eaed", "accent": "#8ab4f8"},
+    "key_borders": True,
+    "key_radius": 6,
+    "key_gap": 4,
+    "font_scale": 1.0,
+    "height_scale": 1.0,
+    "opacity": 0.97,
+    "show_key_hints": True,
+    "one_handed": "off",               # off | left | right
+    "one_handed_width": 0.7,
+
+    # --- window
+    "mode": "dock",                    # dock | float
+    "dock_edge": "bottom",             # bottom | top
+    "dock_width": 1.0,                 # fraction of the screen width
+    "dock_height": 0.36,               # fraction of the screen height
+    "reserve_space": False,            # X11: reserve screen space (strut) when docked
+    "float_geometry": None,            # [x, y, w, h]
+    "always_on_top": True,
+    "screen": "",                      # screen name, "" = primary
+
+    # --- showing / hiding
+    "auto_show": True,                 # show when a text field gets focus (AT-SPI)
+    "auto_hide": True,                 # hide when focus leaves text fields
+    "auto_hide_delay": 600,            # ms
+    "show_on_start": False,
+    "autostart": False,                # start at login (~/.config/autostart)
+    "tray_icon": True,
+    "launcher_bubble": False,          # small floating button while hidden
+    "hide_on_enter": False,
+
+    # --- input backend
+    "backend": "auto",                 # auto | uinput | xtest | xdotool | dummy
+}
+
+THEMES = {
+    "light": {"background": "#e8eaed", "key": "#ffffff", "functional": "#d2d5db",
+              "text": "#202124", "accent": "#1a73e8"},
+    "dark": {"background": "#202124", "key": "#3c4043", "functional": "#2d2f31",
+             "text": "#e8eaed", "accent": "#8ab4f8"},
+    "black": {"background": "#000000", "key": "#161616", "functional": "#0c0c0c",
+              "text": "#f1f1f1", "accent": "#4fc3f7"},
+    "blue": {"background": "#1b2733", "key": "#2c3e50", "functional": "#22313f",
+             "text": "#ecf0f1", "accent": "#3daee9"},          # Breeze-like accent
+}
+
+
+class Config:
+    def __init__(self, path: Path | None = None):
+        self.path = Path(path) if path else config_dir() / "settings.json"
+        self.data = copy.deepcopy(DEFAULTS)
+        self._listeners = []
+        self.load()
+
+    def load(self):
+        try:
+            stored = json.loads(self.path.read_text(encoding="utf-8"))
+            if isinstance(stored, dict):
+                for k, v in stored.items():
+                    if k in DEFAULTS:
+                        self.data[k] = v
+        except FileNotFoundError:
+            pass
+        except Exception as exc:  # noqa: BLE001
+            print(f"[linux-keyboard] cannot read {self.path}: {exc}; using defaults")
+
+    def save(self):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(self.data, ensure_ascii=False, indent=2), encoding="utf-8")
+        tmp.replace(self.path)
+
+    def get(self, key, default=None):
+        return self.data.get(key, DEFAULTS.get(key, default))
+
+    def __getitem__(self, key):
+        return self.get(key)
+
+    def set(self, key, value, save=True):
+        if self.data.get(key) == value:
+            return
+        self.data[key] = value
+        if save:
+            self.save()
+        for cb in list(self._listeners):
+            cb(key, value)
+
+    def reset(self):
+        self.data = copy.deepcopy(DEFAULTS)
+        self.save()
+        for cb in list(self._listeners):
+            cb("*", None)
+
+    def on_change(self, cb):
+        self._listeners.append(cb)
+
+    def colors(self) -> dict:
+        if self.get("theme") == "custom":
+            return {**THEMES["dark"], **(self.get("custom_colors") or {})}
+        return THEMES.get(self.get("theme"), THEMES["dark"])

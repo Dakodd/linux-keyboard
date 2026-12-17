@@ -1,0 +1,4 @@
+# Linux Keyboard: let the user logged in at the local seat create a virtual
+# keyboard through /dev/uinput (needed for typing into Wayland applications).
+# "uaccess" grants access only to the active local session (systemd-logind).
+KERNEL=="uinput", SUBSYSTEM=="misc", OPTIONS+="static_node=uinput", TAG+="uaccess"

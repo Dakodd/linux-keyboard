@@ -1,0 +1,6 @@
+post_install() {
+  echo ">> Linux Keyboard: to type into native Wayland apps /dev/uinput access is used."
+  echo ">> The udev rule is installed; load it now with:  sudo modprobe uinput && sudo udevadm trigger --sysname-match=uinput"
+  echo ">> Start at login: enable 'Start at login' in the keyboard settings."
+}
+post_upgrade() { :; }

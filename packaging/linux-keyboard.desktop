@@ -1,0 +1,41 @@
+[Desktop Entry]
+Type=Application
+Name=Linux Keyboard
+Name[ru]=Экранная клавиатура Linux Keyboard
+GenericName=On-screen keyboard
+GenericName[ru]=Экранная клавиатура
+Comment=On-screen keyboard with HeliBoard features for KDE Plasma
+Comment[ru]=Экранная клавиатура с возможностями HeliBoard для KDE Plasma
+Exec=@BIN@ show
+Icon=linux-keyboard
+Terminal=false
+Categories=Utility;Accessibility;
+Keywords=keyboard;osk;virtual;onscreen;клавиатура;
+StartupNotify=false
+X-KDE-StartupNotify=false
+Actions=toggle;settings;float;dock;quit;
+
+[Desktop Action toggle]
+Name=Show / hide
+Name[ru]=Показать / скрыть
+Exec=@BIN@ toggle
+
+[Desktop Action settings]
+Name=Settings
+Name[ru]=Настройки
+Exec=@BIN@ settings
+
+[Desktop Action float]
+Name=Floating window
+Name[ru]=Плавающее окно
+Exec=@BIN@ float
+
+[Desktop Action dock]
+Name=Dock to screen edge
+Name[ru]=Прикрепить к краю экрана
+Exec=@BIN@ dock
+
+[Desktop Action quit]
+Name=Quit
+Name[ru]=Выйти
+Exec=@BIN@ quit

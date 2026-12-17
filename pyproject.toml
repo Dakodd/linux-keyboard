@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "linux-keyboard"
+dynamic = ["version"]
+description = "On-screen keyboard for Linux / KDE Plasma with HeliBoard features"
+readme = "README.md"
+license = "GPL-3.0-or-later"
+requires-python = ">=3.10"
+dependencies = ["PyQt6>=6.4", "python-xlib>=0.33"]
+
+[project.optional-dependencies]
+test = ["pytest", "pytest-qt"]
+
+[project.scripts]
+linux-keyboard = "linux_keyboard.cli:main"
+
+[tool.setuptools]
+packages = ["linux_keyboard"]
+
+[tool.setuptools.dynamic]
+version = { attr = "linux_keyboard.__version__" }
+
+[tool.setuptools.package-data]
+linux_keyboard = ["data/*.json", "data/layouts/*.json", "data/dict/*.txt"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+qt_api = "pyqt6"

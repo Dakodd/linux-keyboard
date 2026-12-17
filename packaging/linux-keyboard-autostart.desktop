@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Linux Keyboard
+Comment=Start the on-screen keyboard (hidden until a text field is focused)
+Exec=@BIN@
+Icon=linux-keyboard
+Terminal=false
+NoDisplay=true
+X-KDE-autostart-phase=1
+X-GNOME-Autostart-enabled=true

@@ -1,0 +1,34 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# local environments and dev-only libraries
+.venv/
+venv/
+.devlibs/
+
+# Arch packaging artefacts
+pkg/
+src/
+*.pkg.tar.*
+
+# editors / OS
+.idea/
+.vscode/
+*.swp
+.DS_Store
+
+# secrets and local settings (never commit)
+.env
+*.env
+*.pem
+*.key
+.claude/settings.local.json

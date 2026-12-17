@@ -1,0 +1,17 @@
+{
+    "KPlugin": {
+        "Id": "io.github.linuxkeyboard.toggle",
+        "Name": "Linux Keyboard",
+        "Name[ru]": "Экранная клавиатура",
+        "Description": "Show or hide the Linux Keyboard on-screen keyboard",
+        "Description[ru]": "Показать или скрыть экранную клавиатуру Linux Keyboard",
+        "Icon": "input-keyboard-virtual",
+        "Category": "Accessibility",
+        "Authors": [{ "Name": "Linux Keyboard contributors" }],
+        "License": "GPL-3.0-or-later",
+        "Version": "1.0.0",
+        "FormFactors": ["desktop", "tablet", "handset"]
+    },
+    "KPackageStructure": "Plasma/Applet",
+    "X-Plasma-API-Minimum-Version": "6.0"
+}
