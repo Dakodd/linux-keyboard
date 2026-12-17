@@ -336,7 +336,9 @@ class SettingsDialog(QDialog):
         f.addRow(self.check("autostart", "Start at login (hidden until a text field is focused)"))
         f.addRow(self.check("show_on_start", "Show on start"))
         f.addRow(self.check("tray_icon", "System tray icon (click toggles)"))
-        f.addRow(self.check("launcher_bubble", "Floating launcher button while hidden"))
+        f.addRow("Launcher button ⌨ while hidden:", self.combo("launcher_bubble", [
+            ("auto", "When a text field has focus (a way back after hiding)"),
+            ("always", "Always"), ("off", "Off")]))
         return page
 
     def _advanced(self):

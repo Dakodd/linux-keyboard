@@ -123,3 +123,10 @@ def test_config_saves_only_changes_and_migrates(tmp_path):
     assert stored == {"theme": "light", "_version": Config.VERSION}
     c.set("reserve_space", False)                  # explicit choice after upgrade is kept
     assert Config(p).get("reserve_space") is False
+
+
+def test_config_migrates_launcher_bubble(tmp_path):
+    p = tmp_path / "s.json"
+    p.write_text(json.dumps({"_version": 2, "launcher_bubble": False, "theme": "black"}))
+    c = Config(p)
+    assert c.get("launcher_bubble") == "auto" and c.get("theme") == "black"

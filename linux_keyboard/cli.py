@@ -88,6 +88,10 @@ def diagnose():
     if reply:
         print(f"reserve space: {reply.get('reserve', '?')}")
         print(f"show on click / tap: {reply.get('click', '?')}")
+        rules = [r for r in ("/etc/udev/rules.d/71-linux-keyboard-pointer.rules",) if os.path.exists(r)]
+        if not rules:
+            print("   click rule not installed: without it a click into an already focused field cannot be\n"
+                  "   seen; the ⌨ button brings the keyboard back. Install: ./install.sh --click-rule")
     ev = send("events")
     if ev:
         print(f"AT-SPI watcher: {ev.get('atspi')}  auto_show={ev.get('auto_show')} auto_hide={ev.get('auto_hide')}")

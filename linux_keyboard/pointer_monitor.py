@@ -81,6 +81,11 @@ class PointerMonitor(QObject):
 
     def scan(self):
         self.denied = 0
+        fifo = os.environ.get("LINUX_KEYBOARD_TEST_POINTER_FIFO")   # tests: fake pointer device
+        if fifo:
+            if fifo not in self.devices and os.path.exists(fifo):
+                self.add_fd(fifo, os.open(fifo, os.O_RDONLY | os.O_NONBLOCK))
+            return
         for path in sorted(glob.glob(self.pattern)):
             if path in self.devices:
                 continue

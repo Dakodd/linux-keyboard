@@ -471,18 +471,32 @@ class KeyboardApp(QObject):
         if reason in (QSystemTrayIcon.ActivationReason.Trigger, QSystemTrayIcon.ActivationReason.MiddleClick):
             self.toggle()
 
+    def bubble_mode(self) -> str:
+        mode = self.cfg.get("launcher_bubble")
+        if mode is True:
+            return "always"
+        if mode in (False, None):
+            return "off"
+        return mode if mode in ("auto", "always", "off") else "auto"
+
     def _setup_bubble(self):
-        if self.cfg.get("launcher_bubble") and self.bubble is None:
+        on = self.bubble_mode() != "off"
+        if on and self.bubble is None:
             self.bubble = LauncherBubble(self.cfg)
             self.bubble.clicked.connect(lambda: self.show(manual=True))
-        elif not self.cfg.get("launcher_bubble") and self.bubble is not None:
+        elif not on and self.bubble is not None:
             self.bubble.close()
             self.bubble.deleteLater()
             self.bubble = None
 
     def _update_bubble(self):
-        if self.bubble is not None:
-            self.bubble.setVisible(not self.visible())
+        """⌨ button: guarantees a way back when the keyboard is hidden but a text field has focus."""
+        if self.bubble is None:
+            return
+        mode = self.bubble_mode()
+        want = not self.visible() and (mode == "always" or (mode == "auto" and self._focused_editable is not None))
+        if want != self.bubble.isVisible():
+            self.bubble.setVisible(want)
 
     # ---------------------------------------------------------------- IPC --
     def _setup_ipc(self):
@@ -571,6 +585,8 @@ class KeyboardApp(QObject):
     def status(self):
         return {"visible": self.visible(), "animating": self.window.animating(),
                 "reserve": self.reserve_state(), "click": self.click_state(),
+                "bubble": ([self.bubble.x(), self.bubble.y(), self.bubble.width(), self.bubble.height()]
+                           if self.bubble is not None and self.bubble.isVisible() else None),
                 "gesture": self.window.view.gesture_word if self.window.view.swipe_mode == "gesture" else "", "mode": self.cfg.get("mode"),
                 "language": self.engine.lang_id, "page": self.engine.page,
                 "backend": self.backend.name, "atspi": self.atspi_state, "shown_by": self.shown_by,
@@ -664,6 +680,7 @@ class KeyboardApp(QObject):
 
     def _on_focus_event(self, ev):
         self._focused_editable = ev if ev.get("editable") else None
+        QTimer.singleShot(0, self._update_bubble)
         if ev.get("editable"):
             self.hide_timer.stop()
             self.engine.set_context(ev.get("before"), password=bool(ev.get("password")),

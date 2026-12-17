@@ -100,7 +100,7 @@ DEFAULTS = {
     "show_on_start": False,
     "autostart": False,                # start at login (~/.config/autostart)
     "tray_icon": True,
-    "launcher_bubble": False,          # small floating button while hidden
+    "launcher_bubble": "auto",         # ⌨ button while hidden: auto (a text field has focus) | always | off
     "hide_on_enter": False,
 
     # --- input backend
@@ -126,10 +126,10 @@ class Config:
         self._listeners = []
         self.load()
 
-    VERSION = 2
+    VERSION = 3
     # values that were defaults in older versions and were written to the file by
     # mistake (1.0.0 saved every key); they are reset to the new default on upgrade
-    MIGRATIONS = {2: {"reserve_space": False, "toolbar_keys": [
+    MIGRATIONS = {3: {"launcher_bubble": False}, 2: {"reserve_space": False, "toolbar_keys": [
         "settings", "clipboard", "emoji", "nav", "fn", "numpad", "select_all",
         "copy", "paste", "undo", "redo", "mode", "hide"]}}
 
@@ -144,7 +144,7 @@ class Config:
         if not isinstance(stored, dict):
             return
         version = int(stored.get("_version", 1))
-        for v, old_defaults in self.MIGRATIONS.items():
+        for v, old_defaults in sorted(self.MIGRATIONS.items()):
             if version < v:
                 for k, old in old_defaults.items():
                     if stored.get(k) == old:
