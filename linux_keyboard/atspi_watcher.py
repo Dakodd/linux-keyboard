@@ -18,20 +18,35 @@ def emit(obj):
     sys.stdout.flush()
 
 
+def _a11y_enabled(value=None):
+    """Read or set org.a11y.Status.IsEnabled on the session's accessibility bus."""
+    from gi.repository import Gio, GLib
+    bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+    props = ("org.a11y.Bus", "/org/a11y/bus", "org.freedesktop.DBus.Properties")
+    if value is None:
+        r = bus.call_sync(*props, "Get", GLib.Variant("(ss)", ("org.a11y.Status", "IsEnabled")),
+                          None, Gio.DBusCallFlags.NONE, 2000, None)
+        return bool(r.unpack()[0])
+    bus.call_sync(*props, "Set", GLib.Variant("(ssv)", ("org.a11y.Status", "IsEnabled", GLib.Variant("b", value))),
+                  None, Gio.DBusCallFlags.NONE, 2000, None)
+
+
 def enable_a11y_bus():
     """Ask toolkits (Qt in particular) to expose their accessibility tree.
 
-    This flips the in-memory ``org.a11y.Status.IsEnabled`` property of the
-    session's accessibility bus; it does not edit any configuration file.
+    Sets ``org.a11y.Status.IsEnabled``. at-spi-bus-launcher mirrors this flag
+    into the gsettings key org.gnome.desktop.interface toolkit-accessibility
+    when that schema is installed, so the previous value is returned so it
+    can be restored on exit (see ``main``).
     """
     try:
-        from gi.repository import Gio, GLib
-        bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
-        bus.call_sync("org.a11y.Bus", "/org/a11y/bus", "org.freedesktop.DBus.Properties", "Set",
-                      GLib.Variant("(ssv)", ("org.a11y.Status", "IsEnabled", GLib.Variant("b", True))),
-                      None, Gio.DBusCallFlags.NONE, 2000, None)
+        before = _a11y_enabled()
+        if not before:
+            _a11y_enabled(True)
+        return before
     except Exception as exc:  # noqa: BLE001
         emit({"event": "warning", "message": f"cannot enable accessibility bus: {exc}"})
+        return None
 
 
 def main():
@@ -43,8 +58,21 @@ def main():
         emit({"event": "error", "message": f"AT-SPI unavailable: {exc}"})
         return 2
 
+    previous = None
     if "--no-enable" not in sys.argv:
-        enable_a11y_bus()
+        previous = enable_a11y_bus()
+    if previous is False:
+        # put the flag back when the keyboard stops us (SIGTERM / SIGINT)
+        import signal
+
+        def restore(*_):
+            try:
+                _a11y_enabled(False)
+            finally:
+                os._exit(0)
+        signal.signal(signal.SIGTERM, restore)
+        signal.signal(signal.SIGINT, restore)
+        emit({"event": "info", "message": "accessibility enabled for this session; restored on exit"})
     Atspi.init()
     own_pid = int(os.environ.get("LINUX_KEYBOARD_PID", "0"))
     R = Atspi.Role

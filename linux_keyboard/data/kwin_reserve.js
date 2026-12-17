@@ -16,6 +16,22 @@ const DOCK_TAG = "[dock]";
 const MIN_HEIGHT = 120;
 
 let keyboard = null;
+let lastReport = "";
+
+// tell the keyboard what the script is doing (shown by `linux-keyboard diagnose`)
+function report(msg) {
+    if (msg === lastReport) { return; }
+    lastReport = msg;
+    if (typeof callDBus === "function") {
+        callDBus("io.github.LinuxKeyboard", "/Keyboard", "io.github.LinuxKeyboard", "report", String(msg));
+    }
+}
+
+function sameOutput(a, b) {
+    if (!a || !b) { return true; }
+    if (a === b) { return true; }
+    return a.name !== undefined && a.name === b.name;
+}
 // internalId -> {orig: rect, applied: rect, window}
 const tracked = {};
 
@@ -34,13 +50,21 @@ function candidates() {
     const list = workspace.windowList ? workspace.windowList() : workspace.clientList();
     return list.filter(function (w) {
         return w && !isKeyboard(w) && w.normalWindow && !w.minimized && !w.fullScreen &&
-            w.moveable !== false && (!keyboard || w.output === keyboard.output);
+            w.moveable !== false && (!keyboard || sameOutput(w.output, keyboard.output));
     });
 }
 
 function key(w) { return String(w.internalId); }
 
 function adjust() {
+    try {
+        adjustUnsafe();
+    } catch (e) {
+        report("error: " + e);
+    }
+}
+
+function adjustUnsafe() {
     if (!keyboard || !docked(keyboard)) { restoreAll(); return; }
     const kb = keyboard.frameGeometry;
     const area = workspace.clientArea(KWin.MaximizeArea, keyboard.output, workspace.currentDesktop);
@@ -81,6 +105,7 @@ function adjust() {
         w.frameGeometry = target;
         t.applied = rect(w.frameGeometry);
     });
+    report("keyboard top " + Math.round(kb.y) + ", windows moved: " + Object.keys(tracked).length);
 }
 
 function restore(id) {
@@ -106,6 +131,7 @@ function attach(w) {
         return;
     }
     keyboard = w;
+    report("keyboard window found: " + w.caption);
     w.frameGeometryChanged.connect(adjust);
     if (w.captionChanged) { w.captionChanged.connect(adjust); }
     adjust();
@@ -116,6 +142,7 @@ workspace.windowRemoved.connect(function (w) {
     if (w === keyboard) {
         keyboard = null;
         restoreAll();
+        report("keyboard hidden, windows restored");
     } else if (w) {
         delete tracked[key(w)];
     }
@@ -123,3 +150,4 @@ workspace.windowRemoved.connect(function (w) {
 (workspace.windowList ? workspace.windowList() : workspace.clientList()).forEach(function (w) {
     if (isKeyboard(w)) { attach(w); }
 });
+report("script running");

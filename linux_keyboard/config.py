@@ -38,6 +38,7 @@ DEFAULTS = {
     "delete_swipe": True,              # swipe left on backspace deletes words
     "gesture_typing": True,            # glide / flow typing over the letters
     "gesture_trail": True,             # draw the finger trail
+    "gesture_preview": True,           # show the recognised word while swiping
     "sticky_modifiers": True,          # Ctrl/Alt/Win/Shift latch until next key
 
     # --- text correction
@@ -122,22 +123,42 @@ class Config:
         self._listeners = []
         self.load()
 
+    VERSION = 2
+    # values that were defaults in older versions and were written to the file by
+    # mistake (1.0.0 saved every key); they are reset to the new default on upgrade
+    MIGRATIONS = {2: {"reserve_space": False, "toolbar_keys": [
+        "settings", "clipboard", "emoji", "nav", "fn", "numpad", "select_all",
+        "copy", "paste", "undo", "redo", "mode", "hide"]}}
+
     def load(self):
         try:
             stored = json.loads(self.path.read_text(encoding="utf-8"))
-            if isinstance(stored, dict):
-                for k, v in stored.items():
-                    if k in DEFAULTS:
-                        self.data[k] = v
         except FileNotFoundError:
-            pass
+            return
         except Exception as exc:  # noqa: BLE001
             print(f"[linux-keyboard] cannot read {self.path}: {exc}; using defaults")
+            return
+        if not isinstance(stored, dict):
+            return
+        version = int(stored.get("_version", 1))
+        for v, old_defaults in self.MIGRATIONS.items():
+            if version < v:
+                for k, old in old_defaults.items():
+                    if stored.get(k) == old:
+                        stored.pop(k)
+        for k, v in stored.items():
+            if k in DEFAULTS:
+                self.data[k] = v
+        if version < self.VERSION:
+            self.save()
 
     def save(self):
+        """Write only the values that differ from the defaults (so new defaults apply)."""
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        changed = {k: v for k, v in self.data.items() if DEFAULTS.get(k) != v}
+        changed["_version"] = self.VERSION
         tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(self.data, ensure_ascii=False, indent=2), encoding="utf-8")
+        tmp.write_text(json.dumps(changed, ensure_ascii=False, indent=2), encoding="utf-8")
         tmp.replace(self.path)
 
     def get(self, key, default=None):

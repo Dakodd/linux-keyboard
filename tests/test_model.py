@@ -108,3 +108,18 @@ def test_create_backend_falls_back_to_dummy(monkeypatch):
     b = backends.create_backend("auto", log=msgs.append)
     assert isinstance(b, backends.DummyBackend)
     assert "no input backend" in msgs[-1]
+
+
+def test_config_saves_only_changes_and_migrates(tmp_path):
+    p = tmp_path / "s.json"
+    old = dict(DEFAULTS)              # a 1.0.0 file: every key written, old defaults included
+    old["reserve_space"] = False
+    old["theme"] = "light"
+    p.write_text(json.dumps(old))
+    c = Config(p)
+    assert c.get("reserve_space") is True          # old default replaced by the new one
+    assert c.get("theme") == "light"               # real user choice kept
+    stored = json.loads(p.read_text())
+    assert stored == {"theme": "light", "_version": Config.VERSION}
+    c.set("reserve_space", False)                  # explicit choice after upgrade is kept
+    assert Config(p).get("reserve_space") is False

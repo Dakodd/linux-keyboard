@@ -181,6 +181,7 @@ class SettingsDialog(QDialog):
         f.addRow(self.check("delete_swipe", "Swipe left on Backspace deletes words"))
         f.addRow(self.check("gesture_typing", "Gesture typing: glide over the letters to type a word"))
         f.addRow(self.check("gesture_trail", "Show the gesture trail"))
+        f.addRow(self.check("gesture_preview", "Show the word being typed while swiping"))
         f.addRow("Long press delay:", self.spin("long_press_delay", 100, 1500, 25, " ms"))
         f.addRow("Key repeat delay:", self.spin("key_repeat_delay", 100, 1500, 25, " ms"))
         f.addRow("Key repeat interval:", self.spin("key_repeat_interval", 10, 500, 5, " ms"))

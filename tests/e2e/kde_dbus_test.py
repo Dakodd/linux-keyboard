@@ -125,6 +125,10 @@ def app_level():
     out.append(("KWin reserve script loaded and run", lines == ["KWIN load linux-keyboard-reserve readable",
                                                                 "KWIN run /Scripting/Script0"]))
     out.append(("keyboard caption tagged [dock] for the script", a.window.windowTitle() == "Linux Keyboard [dock]"))
+    from PyQt6.QtDBus import QDBusConnection, QDBusInterface
+    iface = QDBusInterface("io.github.LinuxKeyboard", "/Keyboard", "io.github.LinuxKeyboard", QDBusConnection.sessionBus())
+    iface.call("report", "keyboard top 480, windows moved: 1")
+    out.append(("script reports reach the keyboard over D-Bus", "windows moved: 1" in a.reserve_state()))
     pasted = []
     a.engine.unicode_sender = lambda t, term: pasted.append(t) or True
     a._press_label("д")

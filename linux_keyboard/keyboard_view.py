@@ -1,6 +1,8 @@
 """The key grid widget: painting, touch/mouse handling, popups, swipes."""
 from __future__ import annotations
 
+import time
+
 from PyQt6.QtCore import QPoint, QPointF, QRectF, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
 from PyQt6.QtWidgets import QWidget
@@ -107,6 +109,9 @@ class KeyboardView(QWidget):
         self.popup_open = False
         self.popup_keys: list[Key] = []
         self.popup = PopupWindow(self)
+        self.preview = PopupWindow(self)      # live word while gesture typing
+        self.gesture_word = ""
+        self._preview_at = 0.0
         self.long_timer = QTimer(self, singleShot=True, timeout=self._on_long_press)
         self.repeat_timer = QTimer(self, timeout=self._on_repeat)
         self.setAttribute(Qt.WidgetAttribute.WA_AcceptTouchEvents, False)
@@ -292,6 +297,7 @@ class KeyboardView(QWidget):
                     self.swipe_mode = "gesture"
                     self._cancel_timers()
                     self.popup.hide()
+                self._update_gesture_preview()
                 self.update()
             return
         if self.pressed.action == "space" and self.cfg.get("space_swipe") != "off":
@@ -356,7 +362,38 @@ class KeyboardView(QWidget):
         widths.sort()
         return GestureDecoder(centers, widths[len(widths) // 2] if widths else 40.0)
 
+    def _letters_passed(self) -> str:
+        seq = []
+        for x, y in self.gesture_points:
+            _, key = self.key_at(QPoint(int(x), int(y)))
+            if self._is_letter(key) and (not seq or seq[-1] != key.text):
+                seq.append(key.text)
+        return "".join(seq)
+
+    def _update_gesture_preview(self, force=False):
+        """Show the word recognised so far above the keyboard (and alternatives in the top panel)."""
+        now = time.monotonic()
+        if not force and now - self._preview_at < 0.06:
+            return
+        self._preview_at = now
+        dictionary = self.engine.dictionary()
+        words = self.decoder().decode(self.gesture_points, dictionary.all_words(), freq=dictionary.score)
+        word = words[0] if words else self._letters_passed()
+        if self.engine.shifted() and word:
+            word = word[:1].upper() + word[1:]
+        self.gesture_word = word
+        if not self.cfg.get("gesture_preview") or not word:
+            return
+        h = max(30, int(self.height() / max(1, len(self.rows)) * 0.9))
+        cell = max(90, int(len(word) * h * 0.38) + 40)
+        top = self.window()
+        anchor = top.mapToGlobal(QPoint(top.width() // 2, 0))    # above the whole keyboard window
+        self.preview.show_items([word], anchor, cell, h)
+        self.engine.suggestions = words[1:4]
+        self.engine.notify()
+
     def _finish_gesture(self):
+        self.preview.hide()
         dec = self.decoder()
         dictionary = self.engine.dictionary()
         words = dec.decode(self.gesture_points, dictionary.all_words(), freq=dictionary.score)
@@ -430,6 +467,7 @@ class KeyboardView(QWidget):
     def hideEvent(self, e):
         try:
             self.popup.hide()
+            self.preview.hide()
         except RuntimeError:   # already destroyed during shutdown
             pass
         super().hideEvent(e)

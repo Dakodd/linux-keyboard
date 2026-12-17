@@ -55,6 +55,43 @@ def make_icon() -> QIcon:
     return QIcon(pm)
 
 
+def make_dbus_adaptor(app):
+    """D-Bus service io.github.LinuxKeyboard /Keyboard (control + reports from the KWin script)."""
+    try:
+        from PyQt6.QtCore import pyqtClassInfo, pyqtSlot
+        from PyQt6.QtDBus import QDBusAbstractAdaptor, QDBusConnection
+    except ImportError:
+        return None
+
+    @pyqtClassInfo("D-Bus Interface", "io.github.LinuxKeyboard")
+    class Adaptor(QDBusAbstractAdaptor):
+        @pyqtSlot(str)
+        def report(self, message):
+            app.kwin_reports.append(message)
+            del app.kwin_reports[:-20]
+
+        @pyqtSlot()
+        def show(self):
+            app.show(manual=True)
+
+        @pyqtSlot()
+        def hide(self):
+            app.hide()
+
+        @pyqtSlot()
+        def toggle(self):
+            app.toggle()
+
+    bus = QDBusConnection.sessionBus()
+    if not bus.isConnected():
+        return None
+    adaptor = Adaptor(app)
+    bus.registerObject("/Keyboard", app)
+    if not bus.registerService("io.github.LinuxKeyboard"):
+        print("[linux-keyboard] D-Bus name io.github.LinuxKeyboard is taken")
+    return adaptor
+
+
 def autostart_file():
     from pathlib import Path
     base = os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
@@ -112,6 +149,7 @@ class KeyboardApp(QObject):
         self.hide_timer = QTimer(self, singleShot=True, timeout=self._auto_hide)
         self._hiding = False
         self._shown_at = 0.0
+        self.atspi_events: list[str] = []
         self.qapp.clipboard().dataChanged.connect(self._clipboard_changed)
         self.cfg.on_change(self.on_config)
         self._setup_tray()
@@ -119,6 +157,8 @@ class KeyboardApp(QObject):
         self._setup_ipc()
         self._setup_atspi()
         self.kwin = None
+        self.kwin_reports = []
+        self.dbus_adaptor = make_dbus_adaptor(self)
         self._update_reserve()
         if getattr(args, "command", "") == "settings":
             QTimer.singleShot(0, lambda: self.open_settings(getattr(args, "arg", "")))
@@ -492,6 +532,9 @@ class KeyboardApp(QObject):
             if not self.window.x11.ok:
                 return {"ok": False, "error": "not running on X11/XWayland"}
             return {"ok": True, **self.window.x11.focus_props(self.window.winId())}
+        elif name == "events":    # diagnostics: last accessibility events
+            return {"ok": True, "atspi": self.atspi_state, "events": self.atspi_events,
+                    "auto_show": self.cfg.get("auto_show"), "auto_hide": self.cfg.get("auto_hide")}
         elif name == "get":
             return {"ok": True, "value": self.cfg.get(arg)}
         elif name == "focus":     # testing hook: simulate an AT-SPI focus event
@@ -517,7 +560,9 @@ class KeyboardApp(QObject):
                 return
 
     def status(self):
-        return {"visible": self.visible(), "animating": self.window.animating(), "mode": self.cfg.get("mode"),
+        return {"visible": self.visible(), "animating": self.window.animating(),
+                "reserve": self.reserve_state(),
+                "gesture": self.window.view.gesture_word if self.window.view.swipe_mode == "gesture" else "", "mode": self.cfg.get("mode"),
                 "language": self.engine.lang_id, "page": self.engine.page,
                 "backend": self.backend.name, "atspi": self.atspi_state, "shown_by": self.shown_by,
                 "geometry": [self.window.x(), self.window.y(), self.window.width(), self.window.height()]}
@@ -534,6 +579,7 @@ class KeyboardApp(QObject):
             "KDE layout sync": ("on, layouts: " + ", ".join(self.kde.layouts)) if self.kde and self.kde.ok
             else "not available (not Plasma or org.kde.keyboard missing)",
             "AT-SPI auto show": self.atspi_state,
+            "Reserve space": self.reserve_state(),
             "Control socket": self.socket_path,
         }
 
@@ -554,8 +600,10 @@ class KeyboardApp(QObject):
             self.watcher.start(sys.executable, ["-m", "linux_keyboard.atspi_watcher"])
         elif not want and self.watcher is not None:
             self.watcher.finished.disconnect()
-            self.watcher.kill()
-            self.watcher.waitForFinished(1000)
+            self.watcher.terminate()          # SIGTERM: the watcher restores the a11y flag
+            if not self.watcher.waitForFinished(2000):
+                self.watcher.kill()
+                self.watcher.waitForFinished(1000)
             self.watcher = None
             self.atspi_state = "disabled"
 
@@ -587,10 +635,19 @@ class KeyboardApp(QObject):
                 print(f"[linux-keyboard] {ev.get('message')}")
             elif kind == "warning":
                 print(f"[linux-keyboard] AT-SPI: {ev.get('message')}")
-            elif kind == "focus":
-                self._on_focus_event(ev)
-            elif kind == "caret":
-                self._on_caret_event(ev)
+            elif kind in ("focus", "caret"):
+                self._log_event(ev)
+                if kind == "focus":
+                    self._on_focus_event(ev)
+                else:
+                    self._on_caret_event(ev)
+
+    def _log_event(self, ev):
+        """Keep the last accessibility events for `linux-keyboard diagnose`."""
+        entry = f"{time.strftime('%H:%M:%S')} {ev.get('event')} app={ev.get('app') or '?'} " \
+                f"role={ev.get('role')} editable={ev.get('editable')}"
+        self.atspi_events.append(entry)
+        del self.atspi_events[:-15]
 
     def _note_activity(self):
         self._last_activity = time.monotonic()
@@ -633,6 +690,18 @@ class KeyboardApp(QObject):
             self.hide()
 
     # ---------------------------------------------------------------- exit --
+    def reserve_state(self) -> str:
+        if not self.cfg.get("reserve_space"):
+            return "off (Settings → Window & visibility)"
+        if self.cfg.get("mode") == "float":
+            return "inactive in floating mode"
+        if self.kwin is not None:
+            if not self.kwin.loaded:
+                return f"KWin script NOT loaded: {self.kwin.error}"
+            last = self.kwin_reports[-1] if self.kwin_reports else "no report from the script yet"
+            return f"KWin script loaded; last report: {last}"
+        return "X11 struts (no KWin)"
+
     def _update_reserve(self):
         """Use the KWin script for reserving space on Plasma, X11 struts elsewhere."""
         want = bool(self.cfg.get("reserve_space"))
@@ -666,8 +735,10 @@ class KeyboardApp(QObject):
             self.bubble.close()
         if self.watcher is not None:
             self.watcher.finished.disconnect()
-            self.watcher.kill()
-            self.watcher.waitForFinished(1000)
+            self.watcher.terminate()          # SIGTERM: the watcher restores the a11y flag
+            if not self.watcher.waitForFinished(2000):
+                self.watcher.kill()
+                self.watcher.waitForFinished(1000)
             self.watcher = None
         try:
             self.server.close()

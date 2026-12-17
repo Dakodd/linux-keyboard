@@ -33,7 +33,7 @@ env.update({
     "XDG_CONFIG_HOME": str(WORK / "config"), "XDG_DATA_HOME": str(WORK / "data"),
     "XDG_RUNTIME_DIR": str(WORK / "run"), "LINUX_KEYBOARD_SOCKET": str(WORK / "run" / "lk.sock"),
     "QT_LINUX_ACCESSIBILITY_ALWAYS_ON": "1", "QT_ACCESSIBILITY": "1", "PYTHONPATH": str(ROOT),
-    "NO_AT_BRIDGE": "0",
+    "NO_AT_BRIDGE": "0", "GSETTINGS_BACKEND": "memory",
 })
 (WORK / "run").mkdir(mode=0o700)
 os.environ.update({k: env[k] for k in ("LINUX_KEYBOARD_SOCKET", "XDG_RUNTIME_DIR")})
@@ -251,6 +251,10 @@ def main():
     for a, b in zip(pts, pts[1:]):
         for i in range(1, 7):
             xdo("mousemove", str(int(a["x"] + (b["x"] - a["x"]) * i / 6)), str(int(a["y"] + (b["y"] - a["y"]) * i / 6)))
+    check("word shown while swiping (live preview)", wait(lambda: send("status")["gesture"] == "hello", timeout=3),
+          send("status")["gesture"])
+    if os.environ.get("E2E_GESTURE_SHOT"):
+        screenshot(os.environ["E2E_GESTURE_SHOT"])
     xdo("mouseup", "1")
     check("gesture typing types a word", wait(lambda: "hello" in target()["text"].lower()), target()["text"])
 

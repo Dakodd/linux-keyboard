@@ -201,7 +201,7 @@ Signal.prototype.emit = function (a) { this.slots.forEach(function (f) { f(a); }
 function Win(caption, x, y, w, h) {
   this.caption = caption; this._g = {x: x, y: y, width: w, height: h};
   this.normalWindow = caption.indexOf("Linux Keyboard") !== 0; this.minimized = false;
-  this.fullScreen = false; this.moveable = true; this.output = "eDP-1";
+  this.fullScreen = false; this.moveable = true; this.output = {name: "eDP-1"};   // a new wrapper per window
   this.internalId = caption; this.frameGeometryChanged = new Signal(); this.captionChanged = new Signal();
 }
 Object.defineProperty(Win.prototype, "frameGeometry", {
@@ -209,6 +209,8 @@ Object.defineProperty(Win.prototype, "frameGeometry", {
   set: function (g) { this._g = {x: g.x, y: g.y, width: g.width, height: g.height}; this.frameGeometryChanged.emit(); }
 });
 var KWin = {MaximizeArea: 2};
+var reports = [];
+function callDBus(service, path, iface, method, msg) { reports.push(service + " " + method + " " + msg); }
 var windows = [];
 var workspace = {
   windowAdded: new Signal(), windowRemoved: new Signal(), currentDesktop: 1,
@@ -246,6 +248,20 @@ def test_kwin_script_moves_and_restores_windows():
     # keyboard hidden -> original geometry back
     ev("windows.pop(); workspace.windowRemoved.emit(kb);")
     assert ev("editor.frameGeometry.y") == 300 and ev("editor.frameGeometry.height") == 400
+    reports = ev("reports")
+    assert reports[0] == "io.github.LinuxKeyboard report script running"
+    assert "io.github.LinuxKeyboard report keyboard top 480, windows moved: 1" in reports
+    assert reports[-1].endswith("keyboard hidden, windows restored")
+
+
+def test_kwin_script_reports_errors():
+    from PyQt6.QtQml import QJSEngine
+    from linux_keyboard.kwin import SCRIPT
+    eng = QJSEngine()
+    eng.evaluate(KWIN_MOCK + "workspace.clientArea = function () { throw new Error('boom'); };")
+    eng.evaluate(SCRIPT.read_text())
+    eng.evaluate('var kb = new Win("Linux Keyboard [dock]", 0, 480, 1000, 280); windows.push(kb); workspace.windowAdded.emit(kb);')
+    assert any("error: Error: boom" in r for r in eng.evaluate("reports").toVariant())
 
 
 def test_kwin_script_ignores_floating_and_user_moves():
@@ -262,3 +278,19 @@ def test_kwin_script_ignores_floating_and_user_moves():
     ev("editor.frameGeometry = {x: 10, y: 10, width: 300, height: 300};")   # user moves it
     ev("windows.pop(); workspace.windowRemoved.emit(kb);")
     assert ev("editor.frameGeometry.x") == 10            # left where the user put it
+
+
+def test_gesture_live_preview(app):
+    app.cfg.set("auto_capitalization", False)
+    view = app.window.view
+    pts = [center_of(app, ch) for ch in "hello"]
+    QTest.mousePress(view, Qt.MouseButton.LeftButton, pos=pts[0])
+    for a, b in zip(pts, pts[1:]):
+        for i in range(1, 7):
+            QTest.mouseMove(view, a + (b - a) * i / 6)
+    view._update_gesture_preview(force=True)
+    assert view.gesture_word == "hello"
+    assert view.preview.isVisible() and view.preview.items == ["hello"]
+    QTest.mouseRelease(view, Qt.MouseButton.LeftButton, pos=pts[-1])
+    assert not view.preview.isVisible()
+    assert app.engine.buffer.endswith("hello")

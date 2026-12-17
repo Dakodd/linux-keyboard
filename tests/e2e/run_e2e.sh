@@ -8,4 +8,6 @@ PY="${PYTHON:-$(command -v python3)}"
 if [ -d "$HERE/../../.devlibs/root/usr/lib/x86_64-linux-gnu" ]; then
   export LD_LIBRARY_PATH="$HERE/../../.devlibs/root/usr/lib/x86_64-linux-gnu${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 fi
+# never let the private session write to the real dconf database
+export GSETTINGS_BACKEND=memory
 exec dbus-run-session -- "$PY" "$HERE/run_e2e.py" "$@"

@@ -72,8 +72,31 @@ def diagnose():
     except Exception as exc:  # noqa: BLE001
         print(f"AT-SPI: unavailable ({exc}) — auto show disabled")
     print("layouts: " + ", ".join(sorted(load_languages())))
+    try:
+        import gi
+        gi.require_version("Atspi", "2.0")
+        from gi.repository import Gio, GLib
+        bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        r = bus.call_sync("org.a11y.Bus", "/org/a11y/bus", "org.freedesktop.DBus.Properties", "Get",
+                          GLib.Variant("(ss)", ("org.a11y.Status", "IsEnabled")), None, Gio.DBusCallFlags.NONE,
+                          2000, None)
+        print(f"accessibility bus (org.a11y.Bus) IsEnabled: {r.unpack()[0]}")
+    except Exception as exc:  # noqa: BLE001
+        print(f"accessibility bus (org.a11y.Bus): NOT reachable ({exc}) — install/start at-spi2-core")
     reply = send("status")
     print(f"running instance: {json.dumps(reply, ensure_ascii=False) if reply else 'no'}")
+    ev = send("events")
+    if ev:
+        print(f"AT-SPI watcher: {ev.get('atspi')}  auto_show={ev.get('auto_show')} auto_hide={ev.get('auto_hide')}")
+        events = ev.get("events") or []
+        if events:
+            print("last accessibility events (newest last):")
+            for line in events:
+                print("   " + line)
+        else:
+            print("no accessibility events received yet. Click into a text field and run diagnose again.\n"
+                  "If it stays empty: restart the application you type into (it may have started before\n"
+                  "accessibility was enabled); Chromium/Electron apps need --force-renderer-accessibility.")
     return 0
 
 
