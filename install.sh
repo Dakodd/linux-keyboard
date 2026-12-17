@@ -56,7 +56,7 @@ if missing:
     print("missing:", ", ".join(missing))
     sys.exit(1)
 for opt, what in (("Xlib", "python-xlib (XTEST backend, docking struts)"),
-                  ("gi", "python-gobject + at-spi2-core (auto show on text fields)")):
+                  ("gi", "python-gobject + at-spi2-core — WITHOUT IT THE KEYBOARD WILL NOT APPEAR AUTOMATICALLY")):
     try:
         __import__(opt)
     except ImportError:

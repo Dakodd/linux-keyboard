@@ -123,8 +123,15 @@ def x11_dock_strut():
     from Xlib import display
     d = display.Display(DISPLAY)
     root = d.screen().root
-    for wid in root.query_tree().children:
-        name = wid.get_wm_name() or ""
+    def walk(w):
+        for c in w.query_tree().children:
+            yield c
+            yield from walk(c)
+    for wid in walk(root):
+        try:
+            name = wid.get_wm_name() or ""
+        except Exception:  # noqa: BLE001
+            continue
         if name != "Linux Keyboard":
             continue
         t = wid.get_full_property(d.intern_atom("_NET_WM_WINDOW_TYPE"), 0)
@@ -133,6 +140,21 @@ def x11_dock_strut():
         if "_NET_WM_WINDOW_TYPE_DOCK" in types and s and s.value[3] > 0:
             return types, list(s.value)
     return None
+
+
+def active_window_name():
+    from Xlib import display
+    d = display.Display(DISPLAY)
+    prop = d.screen().root.get_full_property(d.intern_atom("_NET_ACTIVE_WINDOW"), 0)
+    if not prop or not prop.value or not prop.value[0]:
+        return None
+    w = d.create_resource_object("window", prop.value[0])
+    return w.get_wm_name()
+
+
+def active_is_target():
+    name = active_window_name()
+    return name is None or name == "E2E target"
 
 
 def screenshot(path):
@@ -150,6 +172,17 @@ def main():
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     procs.append(xvfb)
     time.sleep(1.0)
+    # a real window manager, so focus behaves like on a desktop (KWin also honours WM_TAKE_FOCUS)
+    wm = shutil.which("openbox") or str(ROOT / ".devlibs" / "root" / "usr" / "bin" / "openbox")
+    if os.environ.get("E2E_WM", "openbox") == "openbox" and os.path.exists(wm):
+        wm_env = dict(env)
+        dev = ROOT / ".devlibs" / "root"
+        wm_env["XDG_DATA_DIRS"] = f"{dev}/usr/share:/usr/share"
+        wm_env["XDG_CONFIG_DIRS"] = f"{dev}/etc/xdg:/etc/xdg"
+        procs.append(subprocess.Popen([wm, "--sm-disable"], env=wm_env, stdout=open(WORK / "wm.log", "w"),
+                                      stderr=subprocess.STDOUT))
+        time.sleep(1.0)
+        check("window manager (openbox) running", procs[-1].poll() is None)
     # the keyboard starts first (as with autostart at login), then the application
     kb, ok = start_keyboard()
     check("keyboard started, AT-SPI watcher running", ok, json.dumps(send("status")))
@@ -164,15 +197,20 @@ def main():
     check("non-text focus keeps keyboard hidden", wait(lambda: target()["focus"] == "button")
           and not send("status")["visible"])
     click_at(270, 45)       # line edit
-    st = wait(lambda: (s := send("status"))["visible"] and s)
+    st = wait(lambda: (s := send("status"))["visible"] and not s["animating"] and s)
     check("auto show on text field focus", st and st["shown_by"] == "auto", json.dumps(st))
     check("docked at bottom edge", st and st["geometry"][1] + st["geometry"][3] == 800 and st["geometry"][2] == 1280,
           str(st and st["geometry"]))
     check("keyboard did not steal focus", target()["focus"] == "edit")
+    xp = send("xprops")
+    check("window is non-focusable for KWin (input=0, no WM_TAKE_FOCUS)",
+          xp.get("input") == 0 and "WM_TAKE_FOCUS" not in xp.get("protocols", []), json.dumps(xp))
 
     # --- typing with auto-capitalisation (context comes from AT-SPI: empty field)
     tap("h", "i", "space", "w", "o", "r", "l", "d")
     check("typing via XTEST + auto-capitalisation", wait(lambda: target()["text"] == "Hi world"), target()["text"])
+    check("text field keeps focus after clicking keys", target()["focus"] == "edit" and active_is_target(),
+          f"focus={target()['focus']} active={active_window_name()}")
 
     # --- suggestions strip + picking a suggestion is covered by unit tests; double space period:
     tap("space", "space")
@@ -206,12 +244,22 @@ def main():
     tap("page:symbols", "@", "#", "page:main")
     check("symbols page", wait(lambda: "@#" in target()["text"]), target()["text"])
 
+    # --- gesture typing: glide over h-e-l-l-o with the real mouse
+    pts = [find_key(ch) for ch in "hello"]
+    xdo("mousemove", str(pts[0]["x"]), str(pts[0]["y"]))
+    xdo("mousedown", "1")
+    for a, b in zip(pts, pts[1:]):
+        for i in range(1, 7):
+            xdo("mousemove", str(int(a["x"] + (b["x"] - a["x"]) * i / 6)), str(int(a["y"] + (b["y"] - a["y"]) * i / 6)))
+    xdo("mouseup", "1")
+    check("gesture typing types a word", wait(lambda: "hello" in target()["text"].lower()), target()["text"])
+
     # --- floating mode via control socket, geometry remembered
     send("float")
-    st = wait(lambda: (s := send("status"))["mode"] == "float" and s)
+    st = wait(lambda: (s := send("status"))["mode"] == "float" and not s["animating"] and s)
     check("floating mode", st and st["geometry"][2] < 1280, str(st and st["geometry"]))
     tap("z")
-    check("typing in floating mode", wait(lambda: "@#z" in target()["text"].lower()), target()["text"])
+    check("typing in floating mode", wait(lambda: "helloz" in target()["text"].lower()), target()["text"])
     screenshot(SHOT)
     send("dock")
 
@@ -224,9 +272,9 @@ def main():
 
     # --- manual hide / toggle
     send("hide")
-    check("manual hide", send("status")["visible"] is False)
+    check("manual hide (animated)", wait(lambda: send("status")["visible"] is False))
     send("toggle")
-    check("toggle shows", send("status")["visible"] is True)
+    check("toggle shows", wait(lambda: send("status")["visible"] is True))
 
     # --- auto hide when focus moves to a non-text widget (only for auto-shown keyboard)
     send("hide")
@@ -235,6 +283,15 @@ def main():
     wait(lambda: send("status")["visible"])
     click_at(270, 110)      # button -> auto hide
     check("auto hide when focus leaves text field", wait(lambda: send("status")["visible"] is False, timeout=5))
+
+    # --- clicking into a field that already has focus shows the keyboard again
+    click_at(270, 45)
+    wait(lambda: send("status")["visible"])
+    send("hide")
+    wait(lambda: not send("status")["visible"])
+    time.sleep(0.8)
+    click_at(36, 45)        # same, already focused field: only the caret moves
+    check("click into already focused field shows keyboard", wait(lambda: send("status")["visible"], timeout=5))
     stop(kb)
 
     # --- Unicode through clipboard paste (no xdotool available for the keyboard)

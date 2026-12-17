@@ -231,13 +231,52 @@ class Engine:
         self._after_commit()
 
     def _after_commit(self):
+        self._gesture_word = None
         if self.mods["shift"] in (ONESHOT, AUTO):
             self.mods["shift"] = OFF
         self.update_autocap()
         self.update_suggestions()
         self.notify()
 
+    def commit_gesture(self, word: str, alternatives=()):
+        """Insert a word typed by a gesture (auto space before it, like HeliBoard)."""
+        if not word:
+            return
+        if self.mods["shift"] == LOCKED:
+            word = word.upper()
+        elif self.shifted():
+            word = word[:1].upper() + word[1:]
+        if self.buffer and (self.buffer[-1].isalnum() or self.buffer[-1] in ".,!?;:"):
+            self.output(" ")
+            self.buffer += " "
+        self.output(word)
+        self.buffer = (self.buffer + word)[-200:]
+        self._gesture_word = word
+        self._last_autocorrect = None
+        self._last_was_space = False
+        if self.learning_allowed():
+            self.dictionary().learn(word)
+        if self.mods["shift"] in (ONESHOT, AUTO):
+            self.mods["shift"] = OFF
+        # offer the other candidates in the suggestion strip
+        alts = [a for a in alternatives if a.lower() != word.lower()]
+        self.suggestions = [(a[:1].upper() + a[1:]) if word[:1].isupper() else a for a in alts][:3]
+        self.notify()
+
     def pick_suggestion(self, word: str):
+        gw = getattr(self, "_gesture_word", None)
+        if gw and self.buffer.endswith(gw):
+            # replace the word that was just typed by a gesture
+            for _ in gw:
+                self.backend.tap(KEY["BACKSPACE"])
+            self.buffer = self.buffer[: -len(gw)]
+            self._gesture_word = None
+            self.output(word)
+            self.buffer += word
+            if self.learning_allowed():
+                self.dictionary().learn(word)
+            self._after_commit()
+            return
         current = self.current_word()
         if current and word[: len(current)] == current:
             self.output(word[len(current):])

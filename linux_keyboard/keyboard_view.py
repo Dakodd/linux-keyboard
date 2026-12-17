@@ -31,6 +31,13 @@ class PopupWindow(QWidget):
         self.items: list[str] = []
         self.selected = -1
         self.cell_w = 40
+        from .window import X11Props
+        self.x11 = X11Props()
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        if self.x11.ok:
+            self.x11.set_no_focus(self.winId())
 
     def show_items(self, items, anchor_global: QPoint, cell_w: int, cell_h: int, selected=0):
         self.items = items
@@ -94,7 +101,8 @@ class KeyboardView(QWidget):
         self.pressed_rect: QRectF | None = None
         self.press_pos = QPoint()
         self.repeated = False
-        self.swipe_mode = None        # None | "space" | "delete"
+        self.swipe_mode = None        # None | "space" | "delete" | "gesture"
+        self.gesture_points: list[tuple[float, float]] = []
         self.swipe_steps = 0
         self.popup_open = False
         self.popup_keys: list[Key] = []
@@ -232,6 +240,12 @@ class KeyboardView(QWidget):
                 p.setPen(Qt.PenStyle.NoPen)
                 p.setBrush(_color(c["text"], 0.35))
                 p.drawEllipse(QPointF(rect.right() - 6, rect.top() + 6), 1.6, 1.6)
+        if self.swipe_mode == "gesture" and self.cfg.get("gesture_trail") and len(self.gesture_points) > 1:
+            pts = self.gesture_points[-80:]
+            for i in range(1, len(pts)):
+                alpha = 0.15 + 0.75 * i / len(pts)
+                p.setPen(QPen(_color(c["accent"], alpha), 5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+                p.drawLine(QPointF(*pts[i - 1]), QPointF(*pts[i]))
         p.end()
 
     # ---------------------------------------------------------------- input --
@@ -248,6 +262,8 @@ class KeyboardView(QWidget):
         self.swipe_mode = None
         self.swipe_steps = 0
         self.popup_open = False
+        p = e.position()
+        self.gesture_points = [(p.x(), p.y())]
         if key.kind == "char" and self.cfg.get("popup_on_keypress"):
             label = key.display(self.engine.shifted())
             self.popup.show_items([label], self._global_top_center(rect), int(rect.width()), int(rect.height()))
@@ -268,6 +284,16 @@ class KeyboardView(QWidget):
             return
         dx = pos.x() - self.press_pos.x()
         step = max(8.0, (self.pressed_rect.width() if self.pressed_rect else 40) / 3.0)
+        if self._gesture_allowed():
+            self.gesture_points.append((e.position().x(), e.position().y()))
+            moved = (pos - self.press_pos).manhattanLength()
+            if self.swipe_mode == "gesture" or moved > 0.6 * (self.pressed_rect.width() if self.pressed_rect else 40):
+                if self.swipe_mode != "gesture":
+                    self.swipe_mode = "gesture"
+                    self._cancel_timers()
+                    self.popup.hide()
+                self.update()
+            return
         if self.pressed.action == "space" and self.cfg.get("space_swipe") != "off":
             if self.swipe_mode or abs(dx) > step:
                 self.swipe_mode = "space"
@@ -302,12 +328,49 @@ class KeyboardView(QWidget):
         elif self.swipe_mode == "delete":
             if self.swipe_steps:
                 self.engine.delete_words(self.swipe_steps)
+        elif self.swipe_mode == "gesture":
+            self._finish_gesture()
         elif not self.repeated:
             self._activate(key)
         self.pressed = None
         self.popup_open = False
         self.swipe_mode = None
+        self.gesture_points = []
         self.update()
+
+    # ------------------------------------------------------- gesture typing --
+    def _is_letter(self, key) -> bool:
+        return key is not None and key.kind == "char" and len(key.text) == 1 and key.text.isalpha()
+
+    def _gesture_allowed(self) -> bool:
+        return (bool(self.cfg.get("gesture_typing")) and self.engine.page == "main"
+                and not self.engine.combo_active() and self._is_letter(self.pressed) and not self.popup_open)
+
+    def decoder(self):
+        from .gesture import GestureDecoder
+        centers, widths = {}, []
+        for rect, key in self.rects:
+            if self._is_letter(key):
+                centers.setdefault(key.text.lower(), (rect.center().x(), rect.center().y()))
+                widths.append(rect.width())
+        widths.sort()
+        return GestureDecoder(centers, widths[len(widths) // 2] if widths else 40.0)
+
+    def _finish_gesture(self):
+        dec = self.decoder()
+        dictionary = self.engine.dictionary()
+        words = dec.decode(self.gesture_points, dictionary.all_words(), freq=dictionary.score)
+        if words:
+            self.engine.commit_gesture(words[0], words[1:])
+        else:
+            # not a known word: type the keys the finger passed over
+            seq = []
+            for x, y in self.gesture_points:
+                _, key = self.key_at(QPoint(int(x), int(y)))
+                if self._is_letter(key) and (not seq or seq[-1] != key.text):
+                    seq.append(key.text)
+            if seq:
+                self.engine.commit_gesture("".join(seq))
 
     def _activate(self, key: Key):
         self.keyPressed.emit(key)

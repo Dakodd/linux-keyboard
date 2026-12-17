@@ -9,6 +9,7 @@ import signal
 import subprocess
 import struct
 import sys
+import time
 import wave
 
 from PyQt6.QtCore import QEventLoop, QMimeData, QObject, QProcess, QProcessEnvironment, QTimer, Qt
@@ -30,6 +31,7 @@ from .window import KeyboardWindow, LauncherBubble
 REBUILD_KEYS = {"number_row", "number_hints", "show_language_key", "show_emoji_key", "show_modifier_row",
                 "theme", "custom_colors", "key_borders", "key_radius", "key_gap", "font_scale", "show_key_hints",
                 "one_handed", "one_handed_width", "opacity", "show_toolbar", "toolbar_keys", "always_on_top",
+                "toolbar_height", "toolbar_mode_button", "toolbar_hide_button", "toolbar_drag_handle",
                 "mode", "dock_edge", "dock_width", "dock_height", "reserve_space", "height_scale", "screen", "*"}
 
 
@@ -86,6 +88,7 @@ class KeyboardApp(QObject):
         self.engine = Engine(self.cfg, self.backend, self.languages, unicode_sender=self.paste_text,
                              layout_switcher=self._switch_system_layout)
         self.engine.action_handler = self.handle_action
+        self.engine.listeners.append(self._note_activity)
         if self.kde and self.kde.ok:
             # follow the active system layout at start instead of overriding it
             current = self.kde.current()
@@ -107,12 +110,16 @@ class KeyboardApp(QObject):
         self.watcher = None
         self.atspi_state = "disabled"
         self.hide_timer = QTimer(self, singleShot=True, timeout=self._auto_hide)
+        self._hiding = False
+        self._shown_at = 0.0
         self.qapp.clipboard().dataChanged.connect(self._clipboard_changed)
         self.cfg.on_change(self.on_config)
         self._setup_tray()
         self._setup_bubble()
         self._setup_ipc()
         self._setup_atspi()
+        self.kwin = None
+        self._update_reserve()
         if getattr(args, "command", "") == "settings":
             QTimer.singleShot(0, lambda: self.open_settings(getattr(args, "arg", "")))
         if self.cfg.get("show_on_start") or getattr(args, "show", False):
@@ -168,11 +175,13 @@ class KeyboardApp(QObject):
             self._update_bubble()
         if key in ("auto_show", "auto_hide", "*"):
             self._setup_atspi()
+        if key in ("reserve_space", "*"):
+            self._update_reserve()
         if key == "autostart":
             set_autostart(bool(value))
         if key == "clipboard_history_size":
             self.clip_history.size = int(value)
-        if key in ("show_suggestions", "incognito", "learn_words"):
+        if key in ("show_suggestions", "incognito", "learn_words", "toolbar_suggestions"):
             self.engine.update_suggestions()
             self.engine.notify()
 
@@ -189,23 +198,33 @@ class KeyboardApp(QObject):
     # ------------------------------------------------------- visibility --
     def show(self, manual=True):
         self.hide_timer.stop()
-        if not self.window.isVisible():
-            self.window.place()
-            self.window.show()
+        if not self.window.isVisible() or self._hiding:
+            self._hiding = False
+            self.window.animate_show()
             self.window.raise_()
             self.shown_by = "manual" if manual else "auto"
         elif manual:
             self.shown_by = "manual"
+        self._shown_at = time.monotonic()
         self._update_bubble()
 
     def hide(self):
         self.hide_timer.stop()
-        self.window.hide()
         self.shown_by = None
+        if self.window.isVisible() and not self._hiding:
+            self._hiding = True
+
+            def done():
+                self._hiding = False
+                self._update_bubble()
+            self.window.animate_hide(done)
         self._update_bubble()
 
+    def visible(self) -> bool:
+        return self.window.isVisible() and not self._hiding
+
     def toggle(self):
-        if self.window.isVisible():
+        if self.visible():
             self.hide()
         else:
             self.show(manual=True)
@@ -214,6 +233,7 @@ class KeyboardApp(QObject):
         self.cfg.set("mode", mode)
         if self.window.isVisible():
             self.window.place()
+        self._update_reserve()
 
     # ------------------------------------------------------------ actions --
     def handle_action(self, action: str):
@@ -413,7 +433,7 @@ class KeyboardApp(QObject):
 
     def _update_bubble(self):
         if self.bubble is not None:
-            self.bubble.setVisible(not self.window.isVisible())
+            self.bubble.setVisible(not self.visible())
 
     # ---------------------------------------------------------------- IPC --
     def _setup_ipc(self):
@@ -468,6 +488,10 @@ class KeyboardApp(QObject):
             except ValueError:
                 value = raw
             self.cfg.set(key, value)
+        elif name == "xprops":    # diagnostics: focus related X11 properties of the window
+            if not self.window.x11.ok:
+                return {"ok": False, "error": "not running on X11/XWayland"}
+            return {"ok": True, **self.window.x11.focus_props(self.window.winId())}
         elif name == "get":
             return {"ok": True, "value": self.cfg.get(arg)}
         elif name == "focus":     # testing hook: simulate an AT-SPI focus event
@@ -493,7 +517,7 @@ class KeyboardApp(QObject):
                 return
 
     def status(self):
-        return {"visible": self.window.isVisible(), "mode": self.cfg.get("mode"),
+        return {"visible": self.visible(), "animating": self.window.animating(), "mode": self.cfg.get("mode"),
                 "language": self.engine.lang_id, "page": self.engine.page,
                 "backend": self.backend.name, "atspi": self.atspi_state, "shown_by": self.shown_by,
                 "geometry": [self.window.x(), self.window.y(), self.window.width(), self.window.height()]}
@@ -536,9 +560,14 @@ class KeyboardApp(QObject):
             self.atspi_state = "disabled"
 
     def _watcher_finished(self, *_):
-        if self.atspi_state != "error":
-            self.atspi_state = "stopped"
         self.watcher = None
+        if self.atspi_state == "error":
+            return
+        # the accessibility bus can restart (e.g. after a Plasma restart): start again with back-off
+        self.atspi_state = "restarting"
+        self._watcher_restarts = getattr(self, "_watcher_restarts", 0) + 1
+        delay = min(30000, 1000 * 2 ** min(self._watcher_restarts, 5))
+        QTimer.singleShot(delay, self._setup_atspi)
 
     def _watcher_output(self):
         while self.watcher is not None and self.watcher.canReadLine():
@@ -552,6 +581,7 @@ class KeyboardApp(QObject):
             kind = ev.get("event")
             if kind == "ready":
                 self.atspi_state = "running"
+                self._watcher_restarts = 0
             elif kind == "error":
                 self.atspi_state = "error"
                 print(f"[linux-keyboard] {ev.get('message')}")
@@ -559,27 +589,71 @@ class KeyboardApp(QObject):
                 print(f"[linux-keyboard] AT-SPI: {ev.get('message')}")
             elif kind == "focus":
                 self._on_focus_event(ev)
+            elif kind == "caret":
+                self._on_caret_event(ev)
+
+    def _note_activity(self):
+        self._last_activity = time.monotonic()
 
     def _on_focus_event(self, ev):
         if ev.get("editable"):
             self.hide_timer.stop()
             self.engine.set_context(ev.get("before"), password=bool(ev.get("password")),
                                     terminal=bool(ev.get("terminal")))
-            if self.cfg.get("auto_show") and not self.window.isVisible():
+            if self.cfg.get("auto_show") and not self.visible():
                 self.show(manual=False)
         else:
             self.engine.reset_context()
             self.engine.password = False
-            if self.cfg.get("auto_hide") and self.window.isVisible() and self.shown_by == "auto":
-                self.hide_timer.start(int(self.cfg.get("auto_hide_delay")))
+            self._schedule_auto_hide()
+
+    def _on_caret_event(self, ev):
+        """Caret moved without typing = the user clicked into a field that already had focus."""
+        if not (ev.get("editable") and self.cfg.get("auto_show") and self.cfg.get("show_on_caret")):
+            return
+        if self.visible() or time.monotonic() - getattr(self, "_last_activity", 0.0) < 0.6:
+            return
+        self.engine.set_context(None, password=bool(ev.get("password")), terminal=bool(ev.get("terminal")))
+        self.show(manual=False)
+
+    def _may_auto_hide(self) -> bool:
+        return bool(self.cfg.get("auto_hide")) and self.visible() and \
+            (self.shown_by == "auto" or bool(self.cfg.get("auto_hide_manual")))
+
+    def _schedule_auto_hide(self):
+        if not self._may_auto_hide():
+            return
+        # ignore the focus change caused by the click that opened the keyboard (tray, widget, panel)
+        if self.shown_by == "manual" and time.monotonic() - self._shown_at < 1.2:
+            return
+        self.hide_timer.start(int(self.cfg.get("auto_hide_delay")))
 
     def _auto_hide(self):
-        if self.shown_by == "auto":
+        if self._may_auto_hide():
             self.hide()
 
     # ---------------------------------------------------------------- exit --
+    def _update_reserve(self):
+        """Use the KWin script for reserving space on Plasma, X11 struts elsewhere."""
+        want = bool(self.cfg.get("reserve_space"))
+        if want and self.kwin is None and (self.kde is not None or os.environ.get("LINUX_KEYBOARD_FORCE_KDE")):
+            from .kwin import KWinReserve
+            self.kwin = KWinReserve()
+            if not self.kwin.load():
+                print(f"[linux-keyboard] KWin script not loaded: {self.kwin.error}; using X11 struts")
+        elif not want and self.kwin is not None:
+            self.kwin.unload()
+            self.kwin = None
+        self.window.kwin_mode = bool(self.kwin and self.kwin.loaded)
+        if self.window.isVisible() and not self.window.animating():
+            self.window.place()
+        else:
+            self.window.update_title()
+
     def cleanup(self):
         self.hide_timer.stop()
+        if getattr(self, "kwin", None) is not None:
+            self.kwin.unload()
         try:
             self.qapp.clipboard().dataChanged.disconnect(self._clipboard_changed)
         except (TypeError, RuntimeError):
@@ -609,9 +683,15 @@ class KeyboardApp(QObject):
 def run(args) -> int:
     # The keyboard must never take keyboard focus. KWin honours that for X11
     # (XWayland) windows, so xcb is the default platform even on Wayland.
-    if "QT_QPA_PLATFORM" not in os.environ and os.environ.get("LINUX_KEYBOARD_PLATFORM", "xcb") == "xcb" \
-            and os.environ.get("DISPLAY"):
+    # QT_QPA_PLATFORM=wayland (often set globally on Arch) would make Qt ignore
+    # WindowDoesNotAcceptFocus, so it is overridden unless LINUX_KEYBOARD_PLATFORM=wayland.
+    platform = os.environ.get("LINUX_KEYBOARD_PLATFORM", "xcb")
+    if platform == "xcb" and os.environ.get("DISPLAY"):
         os.environ["QT_QPA_PLATFORM"] = "xcb"
+    elif platform != "xcb":
+        os.environ["QT_QPA_PLATFORM"] = platform
+    else:
+        print("[linux-keyboard] WARNING: no DISPLAY (XWayland); the keyboard may take focus from other windows")
     QApplication.setApplicationName("linux-keyboard")
     QApplication.setApplicationDisplayName("Linux Keyboard")
     QApplication.setDesktopFileName("linux-keyboard")

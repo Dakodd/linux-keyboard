@@ -44,6 +44,9 @@ class Dictionary:
         w = word.lower()
         return w in self.words or w in self.user
 
+    def all_words(self) -> list[str]:
+        return list(set(self.words) | set(self.user))
+
     def suggest(self, prefix: str, limit: int = 3) -> list[str]:
         if not prefix:
             return []

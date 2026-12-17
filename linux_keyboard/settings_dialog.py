@@ -179,6 +179,8 @@ class SettingsDialog(QDialog):
         f.addRow("Space bar swipe:", self.combo("space_swipe", [("cursor", "Move cursor"),
                                                                 ("language", "Switch language"), ("off", "Off")]))
         f.addRow(self.check("delete_swipe", "Swipe left on Backspace deletes words"))
+        f.addRow(self.check("gesture_typing", "Gesture typing: glide over the letters to type a word"))
+        f.addRow(self.check("gesture_trail", "Show the gesture trail"))
         f.addRow("Long press delay:", self.spin("long_press_delay", 100, 1500, 25, " ms"))
         f.addRow("Key repeat delay:", self.spin("key_repeat_delay", 100, 1500, 25, " ms"))
         f.addRow("Key repeat interval:", self.spin("key_repeat_interval", 10, 500, 5, " ms"))
@@ -239,27 +241,67 @@ class SettingsDialog(QDialog):
     def _toolbar(self):
         page = QWidget()
         v = QVBoxLayout(page)
-        v.addWidget(self.check("show_toolbar", "Show toolbar / suggestion strip"))
-        v.addWidget(QLabel("Toolbar keys (checked are shown; order with drag & drop):"))
+        f = QFormLayout()
+        f.addRow(self.check("show_toolbar", "Show the top panel (toolbar)"))
+        f.addRow(self.check("toolbar_suggestions", "Word suggestions in the top panel while typing"))
+        f.addRow(self.check("toolbar_mode_button", "Floating / docked switch button"))
+        f.addRow(self.check("toolbar_hide_button", "Hide keyboard button"))
+        f.addRow(self.check("toolbar_drag_handle", "Drag handle in floating mode"))
+        f.addRow("Panel height:", self.dspin("toolbar_height", 0.6, 2.5, 0.1))
+        v.addLayout(f)
+        v.addWidget(QLabel("Toolbar buttons — checked ones are shown, in this order "
+                           "(tip: hold any toolbar button to open this page):"))
+        row = QHBoxLayout()
         self.tb_list = QListWidget()
         self.tb_list.setObjectName("toolbar_keys")
-        self.tb_list.setDragDropMode(QListWidget.DragDropMode.InternalMove)
-        current = list(self.cfg.get("toolbar_keys"))
-        for kid in current + [k for k in TOOLBAR_KEYS if k not in current]:
+        self._fill_toolbar_list(list(self.cfg.get("toolbar_keys")))
+        self.tb_list.itemChanged.connect(lambda _: self._save_toolbar())
+        row.addWidget(self.tb_list, 1)
+        col = QVBoxLayout()
+        for text, step in (("▲ Up", -1), ("▼ Down", 1)):
+            b = QPushButton(text)
+            b.clicked.connect(lambda _=False, st=step: self._move_toolbar(st))
+            col.addWidget(b)
+        reset = QPushButton("Defaults")
+        reset.clicked.connect(self._reset_toolbar)
+        col.addWidget(reset)
+        col.addStretch(1)
+        row.addLayout(col)
+        v.addLayout(row, 1)
+        f2 = QFormLayout()
+        f2.addRow(self.check("clipboard_history", "Clipboard history (kept in memory only)"))
+        f2.addRow("History size:", self.spin("clipboard_history_size", 5, 200))
+        v.addLayout(f2)
+        return page
+
+    def _fill_toolbar_list(self, current):
+        self.tb_list.blockSignals(True)
+        self.tb_list.clear()
+        for kid in current + [k for k in TOOLBAR_KEYS if k not in current and k != "hide"]:
+            if kid not in TOOLBAR_KEYS:
+                continue
             label, tip = TOOLBAR_KEYS[kid]
             it = QListWidgetItem(f"{label}  {tip}")
             it.setData(Qt.ItemDataRole.UserRole, kid)
             it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable)
             it.setCheckState(Qt.CheckState.Checked if kid in current else Qt.CheckState.Unchecked)
             self.tb_list.addItem(it)
-        self.tb_list.itemChanged.connect(lambda _: self._save_toolbar())
-        self.tb_list.model().rowsMoved.connect(lambda *a: self._save_toolbar())
-        v.addWidget(self.tb_list, 1)
-        f = QFormLayout()
-        f.addRow(self.check("clipboard_history", "Clipboard history (kept in memory only)"))
-        f.addRow("History size:", self.spin("clipboard_history_size", 5, 200))
-        v.addLayout(f)
-        return page
+        self.tb_list.blockSignals(False)
+
+    def _move_toolbar(self, step):
+        row = self.tb_list.currentRow()
+        new = row + step
+        if row < 0 or not (0 <= new < self.tb_list.count()):
+            return
+        it = self.tb_list.takeItem(row)
+        self.tb_list.insertItem(new, it)
+        self.tb_list.setCurrentRow(new)
+        self._save_toolbar()
+
+    def _reset_toolbar(self):
+        from .config import DEFAULTS
+        self._fill_toolbar_list(list(DEFAULTS["toolbar_keys"]))
+        self._save_toolbar()
 
     def _save_toolbar(self):
         ids = [self.tb_list.item(i).data(Qt.ItemDataRole.UserRole) for i in range(self.tb_list.count())
@@ -272,13 +314,17 @@ class SettingsDialog(QDialog):
         f.addRow("Dock edge:", self.combo("dock_edge", [("bottom", "Bottom"), ("top", "Top")]))
         f.addRow("Docked width (fraction of screen):", self.dspin("dock_width", 0.3, 1.0))
         f.addRow("Docked height (fraction of screen):", self.dspin("dock_height", 0.15, 0.7))
-        f.addRow(self.check("reserve_space", "Reserve screen space when docked (windows do not cover the keyboard, X11)"))
+        f.addRow(self.check("reserve_space", "Reserve screen space when docked: windows move out of the keyboard's way"))
+        f.addRow(self.check("animations", "Smooth slide / fade animations"))
+        f.addRow("Animation duration:", self.spin("animation_ms", 50, 1000, 10, " ms"))
         f.addRow(self.check("always_on_top", "Always on top"))
         screens = [("", "Primary screen")] + [(s.name(), s.name()) for s in self.app.qapp.screens()]
         f.addRow("Screen:", self.combo("screen", screens))
         f.addRow(QLabel("<b>Showing and hiding</b>"))
         f.addRow(self.check("auto_show", "Show automatically when a text field is focused (AT-SPI)"))
         f.addRow(self.check("auto_hide", "Hide automatically when focus leaves text fields"))
+        f.addRow(self.check("show_on_caret", "Show again when clicking into a field that already has focus"))
+        f.addRow(self.check("auto_hide_manual", "Auto-hide also when the keyboard was opened manually"))
         f.addRow("Auto-hide delay:", self.spin("auto_hide_delay", 0, 5000, 100, " ms"))
         f.addRow(self.check("hide_on_enter", "Hide after Enter"))
         f.addRow(self.check("autostart", "Start at login (hidden until a text field is focused)"))

@@ -91,8 +91,39 @@ def main():
         except Exception as exc:  # noqa: BLE001
             emit({"event": "warning", "message": str(exc)})
 
+    from gi.repository import GLib
+    import time
+    state = {"text_changed": 0.0, "pending": None}
+
+    def on_text_changed(event):
+        state["text_changed"] = time.monotonic()
+
+    def flush_caret(source):
+        state["pending"] = None
+        # typing (by any keyboard) changes text around the caret move: not a click
+        if time.monotonic() - state["text_changed"] < 0.3:
+            return False
+        try:
+            info = describe(source)
+            if info["editable"] and not (own_pid and info["pid"] == own_pid):
+                info["event"] = "caret"
+                info["before"] = None
+                emit(info)
+        except Exception as exc:  # noqa: BLE001
+            emit({"event": "warning", "message": str(exc)})
+        return False
+
+    def on_caret(event):
+        if state["pending"] is not None:
+            GLib.source_remove(state["pending"])
+        state["pending"] = GLib.timeout_add(150, flush_caret, event.source)
+
     listener = Atspi.EventListener.new(on_focus)
     listener.register("object:state-changed:focused")
+    text_listener = Atspi.EventListener.new(on_text_changed)
+    text_listener.register("object:text-changed")
+    caret_listener = Atspi.EventListener.new(on_caret)
+    caret_listener.register("object:text-caret-moved")
     emit({"event": "ready"})
     Atspi.event_main()
     return 0

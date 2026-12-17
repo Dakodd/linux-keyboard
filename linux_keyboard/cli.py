@@ -16,7 +16,7 @@ import sys
 from . import __version__
 
 COMMANDS = ["run", "show", "hide", "toggle", "settings", "float", "dock", "lang", "status", "quit",
-            "diagnose", "focus", "press", "keys", "set", "get"]
+            "diagnose", "focus", "press", "keys", "set", "get", "xprops"]
 
 
 def socket_path():

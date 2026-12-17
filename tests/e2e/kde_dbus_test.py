@@ -22,6 +22,32 @@ MOCK = textwrap.dedent('''
       <signal name="layoutChanged"><arg name="index" type="u"/></signal>
       <signal name="layoutListChanged"/>
     </interface></node>"""
+    KWIN_XML = """<node><interface name="org.kde.kwin.Scripting">
+      <method name="loadScript"><arg name="filePath" type="s" direction="in"/><arg name="pluginName" type="s" direction="in"/><arg type="i" direction="out"/></method>
+      <method name="isScriptLoaded"><arg name="pluginName" type="s" direction="in"/><arg type="b" direction="out"/></method>
+      <method name="unloadScript"><arg name="pluginName" type="s" direction="in"/><arg type="b" direction="out"/></method>
+    </interface></node>"""
+    SCRIPT_XML = """<node><interface name="org.kde.kwin.Script"><method name="run"/><method name="stop"/></interface></node>"""
+    loaded = {}
+    def kwin_call(conn, sender, path, iface, method, params, inv):
+        args = params.unpack()
+        if method == "loadScript":
+            ok = open(args[0]).read().find("Linux Keyboard") >= 0
+            loaded[args[1]] = True
+            print("KWIN load", args[1], "readable" if ok else "bad", flush=True)
+            inv.return_value(GLib.Variant("(i)", (0,)))
+        elif method == "isScriptLoaded":
+            inv.return_value(GLib.Variant("(b)", (args[0] in loaded,)))
+        elif method == "unloadScript":
+            print("KWIN unload", args[0], flush=True)
+            inv.return_value(GLib.Variant("(b)", (loaded.pop(args[0], None) is not None,)))
+    def script_call(conn, sender, path, iface, method, params, inv):
+        print("KWIN run", path, flush=True)
+        inv.return_value(None)
+    def kwin_acquired(conn, name):
+        conn.register_object("/Scripting", Gio.DBusNodeInfo.new_for_xml(KWIN_XML).interfaces[0], kwin_call, None, None)
+        conn.register_object("/Scripting/Script0", Gio.DBusNodeInfo.new_for_xml(SCRIPT_XML).interfaces[0], script_call, None, None)
+    Gio.bus_own_name(Gio.BusType.SESSION, "org.kde.KWin", 0, kwin_acquired, None, None)
     layouts = [("us", "", "English (US)"), ("ru", "", "Russian")]
     state = {"cur": int(sys.argv[1]) if len(sys.argv) > 1 else 0}
     def call(conn, sender, path, iface, method, params, inv):
@@ -94,7 +120,11 @@ def app_level():
     a = KeyboardApp(qapp, types.SimpleNamespace(backend="dummy", show=True, config=None, command="run"))
     a.cfg.set("auto_show", False)
     a.cfg.set("auto_capitalization", False)
+    lines = [mock.stdout.readline().strip() for _ in range(2)]
     out = [("app follows active KDE layout at start (ru)", a.engine.lang_id == "ru")]
+    out.append(("KWin reserve script loaded and run", lines == ["KWIN load linux-keyboard-reserve readable",
+                                                                "KWIN run /Scripting/Script0"]))
+    out.append(("keyboard caption tagged [dock] for the script", a.window.windowTitle() == "Linux Keyboard [dock]"))
     pasted = []
     a.engine.unicode_sender = lambda t, term: pasted.append(t) or True
     a._press_label("д")
@@ -103,6 +133,7 @@ def app_level():
     out.append(("language key switches KDE layout to us", mock.stdout.readline().strip() == "SET us"))
     out.append(("keyboard language is en", a.engine.lang_id == "en"))
     a.cleanup()
+    out.append(("KWin script unloaded on quit", mock.stdout.readline().strip() == "KWIN unload linux-keyboard-reserve"))
     mock.terminate()
     return out
 

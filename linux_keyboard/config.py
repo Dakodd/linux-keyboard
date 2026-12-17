@@ -36,6 +36,8 @@ DEFAULTS = {
     "double_tap_caps": 400,            # ms window for double tap to lock
     "space_swipe": "cursor",           # cursor | language | off
     "delete_swipe": True,              # swipe left on backspace deletes words
+    "gesture_typing": True,            # glide / flow typing over the letters
+    "gesture_trail": True,             # draw the finger trail
     "sticky_modifiers": True,          # Ctrl/Alt/Win/Shift latch until next key
 
     # --- text correction
@@ -50,7 +52,12 @@ DEFAULTS = {
     # --- toolbar
     "show_toolbar": True,
     "toolbar_keys": ["settings", "clipboard", "emoji", "nav", "fn", "numpad", "select_all",
-                     "copy", "paste", "undo", "redo", "mode", "hide"],
+                     "copy", "paste", "undo", "redo"],
+    "toolbar_height": 1.0,             # scale of the top panel height
+    "toolbar_mode_button": True,       # floating / docked switch on the right
+    "toolbar_hide_button": True,
+    "toolbar_drag_handle": True,       # ⠿ handle in floating mode
+    "toolbar_suggestions": True,       # show word suggestions in the top panel
     "clipboard_history": True,
     "clipboard_history_size": 30,
 
@@ -73,7 +80,9 @@ DEFAULTS = {
     "dock_edge": "bottom",             # bottom | top
     "dock_width": 1.0,                 # fraction of the screen width
     "dock_height": 0.36,               # fraction of the screen height
-    "reserve_space": False,            # X11: reserve screen space (strut) when docked
+    "reserve_space": True,             # move windows out of the docked keyboard's way
+    "animations": True,                # slide / fade when showing and hiding
+    "animation_ms": 180,
     "float_geometry": None,            # [x, y, w, h]
     "always_on_top": True,
     "screen": "",                      # screen name, "" = primary
@@ -82,6 +91,8 @@ DEFAULTS = {
     "auto_show": True,                 # show when a text field gets focus (AT-SPI)
     "auto_hide": True,                 # hide when focus leaves text fields
     "auto_hide_delay": 600,            # ms
+    "show_on_caret": True,             # show again when clicking into an already focused field
+    "auto_hide_manual": True,          # auto-hide also when the keyboard was opened manually
     "show_on_start": False,
     "autostart": False,                # start at login (~/.config/autostart)
     "tray_icon": True,

@@ -25,6 +25,8 @@ linux_keyboard/
   window.py          top-level window: dock/float, X11 EWMH props (DOCK type, struts), launcher bubble
   settings_dialog.py settings window (sections like HeliBoard)
   kde.py             org.kde.keyboard D-Bus: switch / follow the active KDE layout
+  kwin.py            loads data/kwin_reserve.js into KWin over D-Bus (moves windows out of the dock's way)
+  gesture.py         gesture (swipe) typing decoder: path vs. word templates + frequency prior
   atspi_watcher.py   separate process: AT-SPI focus events -> JSON lines on stdout
   data/              layouts/*.json, dict/*.txt (frequency-ordered word lists), emoji.json
 packaging/           .desktop, autostart, icon, udev rule + modules-load for /dev/uinput
@@ -39,6 +41,10 @@ Key design decisions (keep them unless there is a strong reason):
   reachable in the active layout go through the clipboard (`wl-copy` on Wayland, Qt clipboard on X11).
 - The window runs on **xcb/XWayland** with `WindowDoesNotAcceptFocus`, so KWin never focuses it.
 - AT-SPI runs in a **separate process** to keep GLib's main loop away from Qt.
+- The window must never get focus: `X11Props.set_no_focus` sets `WM_HINTS.input=0` and removes
+  `WM_TAKE_FOCUS` (KWin activates windows advertising it). Keep `QT_QPA_PLATFORM=xcb` forced.
+- Reserving space on Plasma = KWin script keyed on the window caption `Linux Keyboard [dock]`;
+  elsewhere X11 struts. `base_available()` excludes the keyboard's own strut from the work area.
 - `engine.py` must stay free of Qt imports so it is unit-testable.
 - Paths (`config_dir()`, `data_home()`, `user_layout_dir()`, `cli.socket_path()`) are resolved
   lazily from environment variables — tests rely on this to stay out of the real home directory.
@@ -57,8 +63,12 @@ the packages into `.devlibs/` without installing them system-wide; the test scri
 ```bash
 mkdir -p .devlibs/deb && cd .devlibs/deb
 apt download libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-render-util0 libxcb-util1
+apt download openbox libobt2v5 libobrender32v5 libstartup-notification0 libimlib2t64  # WM for e2e
 for f in *.deb; do dpkg -x "$f" ../root; done
 ```
+
+The e2e test starts openbox from `.devlibs` when present (it honours `WM_TAKE_FOCUS` like KWin, so
+focus regressions show up). Package names differ between Ubuntu releases (`apt-cache depends openbox`).
 
 ## Tests
 

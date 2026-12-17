@@ -1,0 +1,264 @@
+"""Gesture typing, KWin reserve script logic, auto show/hide, toolbar."""
+import json
+import types
+
+import pytest
+from PyQt6.QtCore import QPoint, Qt
+from PyQt6.QtTest import QTest
+
+from linux_keyboard.gesture import GestureDecoder, resample
+
+QWERTY = ["qwertyuiop", "asdfghjkl", "zxcvbnm"]
+
+
+def qwerty_centers(kw=40.0):
+    centers = {}
+    for r, row in enumerate(QWERTY):
+        off = r * kw * 0.5
+        for c, ch in enumerate(row):
+            centers[ch] = (off + c * kw + kw / 2, r * kw + kw / 2)
+    return centers
+
+
+def path_for(word, centers, steps=6, jitter=4.0):
+    import random
+    rnd = random.Random(1)
+    pts = []
+    keys = [centers[c] for c in word]
+    for (x1, y1), (x2, y2) in zip(keys, keys[1:]):
+        for i in range(steps):
+            t = i / steps
+            pts.append((x1 + (x2 - x1) * t + rnd.uniform(-jitter, jitter),
+                        y1 + (y2 - y1) * t + rnd.uniform(-jitter, jitter)))
+    pts.append(keys[-1])
+    return pts
+
+
+def test_resample_length():
+    pts = resample([(0, 0), (10, 0), (10, 10)], 21)
+    assert len(pts) == 21 and pts[0] == (0, 0) and pts[-1] == (10, 10)
+
+
+@pytest.mark.parametrize("word", ["hello", "world", "keyboard", "thanks", "linux", "please"])
+def test_gesture_decoder_finds_word(word):
+    centers = qwerty_centers()
+    dec = GestureDecoder(centers, 40.0)
+    from linux_keyboard.dictionary import Dictionary
+    import tempfile
+    from pathlib import Path
+    d = Dictionary("en", user_dir=Path(tempfile.mkdtemp()))
+    words = d.all_words()
+    assert word in words
+    out = dec.decode(path_for(word, centers), words, freq=d.score)
+    assert out and out[0] == word, out
+
+
+def test_gesture_requires_movement():
+    dec = GestureDecoder(qwerty_centers(), 40.0)
+    assert dec.decode([(10, 10), (12, 11)], ["hello"]) == []
+
+
+# ------------------------------------------------------------- GUI parts --
+@pytest.fixture
+def app(qtbot, qapp):
+    from linux_keyboard.app import KeyboardApp
+    a = KeyboardApp(qapp, types.SimpleNamespace(backend="dummy", show=True, config=None, command="run"))
+    a.cfg.set("animations", False)
+    a.cfg.set("auto_show", False)
+    a.cfg.set("auto_hide", False)
+    a.window.setFixedSize(900, 320)
+    a.window.view.resize(900, 260)
+    a.window.view._layout()
+    yield a
+    a.cleanup()
+    a.window.close()
+    a.window.deleteLater()
+
+
+def center_of(app, label):
+    for rect, key in app.window.view.rects:
+        if key.label == label:
+            return QPoint(int(rect.center().x()), int(rect.center().y()))
+    raise KeyError(label)
+
+
+def test_gesture_in_view_types_word(app):
+    app.cfg.set("auto_capitalization", False)
+    view = app.window.view
+    pts = [center_of(app, ch) for ch in "hello"]
+    QTest.mousePress(view, Qt.MouseButton.LeftButton, pos=pts[0])
+    for a, b in zip(pts, pts[1:]):
+        for i in range(1, 7):
+            QTest.mouseMove(view, a + (b - a) * i / 6)
+    QTest.mouseRelease(view, Qt.MouseButton.LeftButton, pos=pts[-1])
+    assert app.engine.buffer.endswith("hello")
+    # the next gesture gets an automatic space before it
+    pts = [center_of(app, ch) for ch in "world"]
+    QTest.mousePress(view, Qt.MouseButton.LeftButton, pos=pts[0])
+    for a, b in zip(pts, pts[1:]):
+        for i in range(1, 7):
+            QTest.mouseMove(view, a + (b - a) * i / 6)
+    QTest.mouseRelease(view, Qt.MouseButton.LeftButton, pos=pts[-1])
+    assert app.engine.buffer.endswith("hello world")
+
+
+def test_gesture_alternative_replaces_word(app):
+    app.cfg.set("auto_capitalization", False)
+    app.engine.commit_gesture("tank", ["thanks", "thank"])
+    assert app.engine.suggestions[:2] == ["thanks", "thank"]
+    app.engine.pick_suggestion("thanks")
+    assert app.engine.buffer.endswith("thanks")
+    assert not app.engine.buffer.endswith("tankthanks")
+
+
+def test_tap_is_not_a_gesture(app):
+    app.cfg.set("auto_capitalization", False)
+    QTest.mouseClick(app.window.view, Qt.MouseButton.LeftButton, pos=center_of(app, "q"))
+    assert app.engine.buffer == "q"
+
+
+def test_toolbar_mode_switch_and_long_press(app, qtbot):
+    tb = app.window.toolbar
+    assert tb.mode_btn.isVisible() or not app.window.isVisible()
+    tb.mode_btn.click()
+    assert app.cfg.get("mode") == "float" and tb.mode_btn.isChecked()
+    tb.mode_btn.click()
+    assert app.cfg.get("mode") == "dock" and not tb.mode_btn.isChecked()
+    QTest.mousePress(tb.mode_btn, Qt.MouseButton.LeftButton)
+    qtbot.waitUntil(lambda: app.settings_dialog is not None, timeout=2000)
+    QTest.mouseRelease(tb.mode_btn, Qt.MouseButton.LeftButton)
+    assert app.cfg.get("mode") == "dock"           # long press did not toggle
+    assert app.settings_dialog.nav.currentRow() == app.settings_dialog.TABS.index("window")
+    app.settings_dialog.close()
+
+
+def test_toolbar_settings(app):
+    app.open_settings("toolbar")
+    dlg = app.settings_dialog
+    dlg.tb_list.setCurrentRow(1)
+    dlg._move_toolbar(-1)
+    assert app.cfg.get("toolbar_keys")[:2] == ["clipboard", "settings"]
+    app.cfg.set("toolbar_mode_button", False)
+    assert not app.window.toolbar.mode_btn.isVisibleTo(app.window)
+    app.cfg.set("toolbar_height", 1.5)
+    assert app.window.toolbar.height() == 51
+    dlg._reset_toolbar()
+    assert app.cfg.get("toolbar_keys")[0] == "settings"
+    dlg.close()
+
+
+def test_auto_hide_manual_with_grace(app, qtbot):
+    app.cfg.set("auto_hide", True)
+    app.cfg.set("auto_hide_delay", 30)
+    app.hide()
+    app.show(manual=True)
+    app._on_focus_event({"editable": False})          # click on the widget/panel that opened it
+    qtbot.wait(100)
+    assert app.visible()
+    app._shown_at -= 5
+    app._on_focus_event({"editable": False})
+    qtbot.waitUntil(lambda: not app.visible(), timeout=2000)
+    app.cfg.set("auto_hide_manual", False)
+    app.show(manual=True)
+    app._shown_at -= 5
+    app._on_focus_event({"editable": False})
+    qtbot.wait(100)
+    assert app.visible()
+
+
+def test_caret_event_shows_again(app):
+    app.cfg.set("auto_show", True)
+    app.hide()
+    app._last_activity = 0
+    app._on_caret_event({"event": "caret", "editable": True})
+    assert app.visible() and app.shown_by == "auto"
+    app.hide()
+    app._note_activity()                                # our own typing moves the caret
+    app._on_caret_event({"event": "caret", "editable": True})
+    assert not app.visible()
+
+
+def test_slide_animation(app, qtbot):
+    app.cfg.set("animations", True)
+    app.cfg.set("animation_ms", 60)
+    app.hide()
+    qtbot.waitUntil(lambda: not app.window.isVisible(), timeout=2000)
+    app.show()
+    target = app.window.target_rect()
+    assert app.window.animating()
+    qtbot.waitUntil(lambda: not app.window.animating(), timeout=2000)
+    assert app.window.geometry().topLeft() == target.topLeft()
+    app.hide()
+    assert not app.visible()                           # reported hidden while sliding out
+    qtbot.waitUntil(lambda: not app.window.isVisible(), timeout=2000)
+
+
+# ------------------------------------------------------ KWin script logic --
+KWIN_MOCK = r"""
+function Signal() { this.slots = []; }
+Signal.prototype.connect = function (f) { this.slots.push(f); };
+Signal.prototype.emit = function (a) { this.slots.forEach(function (f) { f(a); }); };
+function Win(caption, x, y, w, h) {
+  this.caption = caption; this._g = {x: x, y: y, width: w, height: h};
+  this.normalWindow = caption.indexOf("Linux Keyboard") !== 0; this.minimized = false;
+  this.fullScreen = false; this.moveable = true; this.output = "eDP-1";
+  this.internalId = caption; this.frameGeometryChanged = new Signal(); this.captionChanged = new Signal();
+}
+Object.defineProperty(Win.prototype, "frameGeometry", {
+  get: function () { return this._g; },
+  set: function (g) { this._g = {x: g.x, y: g.y, width: g.width, height: g.height}; this.frameGeometryChanged.emit(); }
+});
+var KWin = {MaximizeArea: 2};
+var windows = [];
+var workspace = {
+  windowAdded: new Signal(), windowRemoved: new Signal(), currentDesktop: 1,
+  windowList: function () { return windows; },
+  clientArea: function () { return {x: 0, y: 0, width: 1000, height: 760}; }
+};
+var editor = new Win("Editor", 100, 300, 600, 400);     // bottom at 700
+var top = new Win("Small", 50, 20, 300, 200);           // never covered
+windows.push(editor, top);
+"""
+
+
+def test_kwin_script_moves_and_restores_windows():
+    from PyQt6.QtQml import QJSEngine
+    from linux_keyboard.kwin import SCRIPT
+    eng = QJSEngine()
+    for code in (KWIN_MOCK, SCRIPT.read_text()):
+        r = eng.evaluate(code)
+        assert not r.isError(), r.toString()
+
+    def ev(code):
+        r = eng.evaluate(code)
+        assert not r.isError(), r.toString()
+        return r.toVariant()
+
+    # keyboard appears below the screen and slides up to y=480 (height 280)
+    ev('var kb = new Win("Linux Keyboard [dock]", 0, 760, 1000, 280); windows.push(kb); workspace.windowAdded.emit(kb);')
+    assert ev("JSON.stringify(editor.frameGeometry)") == json.dumps({"x": 100, "y": 300, "width": 600, "height": 400}, separators=(",", ":"))
+    ev("kb.frameGeometry = {x: 0, y: 600, width: 1000, height: 280};")    # halfway
+    assert ev("editor.frameGeometry.y") == 200
+    ev("kb.frameGeometry = {x: 0, y: 480, width: 1000, height: 280};")    # fully shown
+    assert ev("editor.frameGeometry.y + editor.frameGeometry.height") == 480
+    assert ev("editor.frameGeometry.height") == 400                        # moved, not shrunk
+    assert ev("JSON.stringify(top.frameGeometry)").startswith('{"x":50,"y":20')
+    # keyboard hidden -> original geometry back
+    ev("windows.pop(); workspace.windowRemoved.emit(kb);")
+    assert ev("editor.frameGeometry.y") == 300 and ev("editor.frameGeometry.height") == 400
+
+
+def test_kwin_script_ignores_floating_and_user_moves():
+    from PyQt6.QtQml import QJSEngine
+    from linux_keyboard.kwin import SCRIPT
+    eng = QJSEngine()
+    eng.evaluate(KWIN_MOCK)
+    eng.evaluate(SCRIPT.read_text())
+    ev = lambda c: eng.evaluate(c).toVariant()   # noqa: E731
+    ev('var kb = new Win("Linux Keyboard", 0, 480, 1000, 280); windows.push(kb); workspace.windowAdded.emit(kb);')
+    assert ev("editor.frameGeometry.y") == 300          # floating keyboard: nothing moves
+    ev('kb.caption = "Linux Keyboard [dock]"; kb.captionChanged.emit();')
+    assert ev("editor.frameGeometry.y") == 80
+    ev("editor.frameGeometry = {x: 10, y: 10, width: 300, height: 300};")   # user moves it
+    ev("windows.pop(); workspace.windowRemoved.emit(kb);")
+    assert ev("editor.frameGeometry.x") == 10            # left where the user put it

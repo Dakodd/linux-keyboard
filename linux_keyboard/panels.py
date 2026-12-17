@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from PyQt6.QtCore import QSize, Qt, pyqtSignal
+from PyQt6.QtCore import QSize, Qt, QTimer, pyqtSignal
 from PyQt6.QtWidgets import (QGridLayout, QHBoxLayout, QLabel, QPushButton, QScrollArea, QSizePolicy,
                              QVBoxLayout, QWidget)
 
@@ -51,6 +51,7 @@ def stylesheet(colors: dict, font_scale: float = 1.0) -> str:
     QPushButton:pressed, QPushButton:checked {{ background: {colors['accent']}; color: {colors['background']}; }}
     QPushButton#suggestion {{ background: transparent; font-size: {fs + 1}px; }}
     QPushButton#suggestion:pressed {{ background: {colors['accent']}; }}
+    QPushButton#modeSwitch {{ font-size: {fs + 2}px; min-width: 30px; }}
     QPushButton#emoji {{ background: transparent; font-size: {fs + 8}px; padding: 0; }}
     QPushButton#clip {{ text-align: left; padding: 6px; background: {colors['key']}; }}
     QLabel {{ color: {colors['text']}; }}
@@ -67,7 +68,49 @@ def _btn(text, tooltip="", obj="") -> QPushButton:
     return b
 
 
+class LongPressButton(QPushButton):
+    """Push button that emits ``longPressed`` instead of ``clicked`` when held."""
+    longPressed = pyqtSignal()
+
+    def __init__(self, text, delay=600):
+        super().__init__(text)
+        self._timer = QTimer(self, singleShot=True, interval=delay, timeout=self._fire)
+        self._fired = False
+        self.pressed.connect(self._start)
+        self.released.connect(self._timer.stop)
+
+    def _start(self):
+        self._fired = False
+        self._timer.start()
+
+    def _fire(self):
+        self._fired = True
+        self.setDown(False)
+        self.longPressed.emit()
+
+    def nextCheckState(self):
+        if not self._fired:
+            super().nextCheckState()
+
+    def mouseReleaseEvent(self, e):
+        if self._fired:
+            self._timer.stop()
+            self.setDown(False)
+            return
+        super().mouseReleaseEvent(e)
+
+
+def _lbtn(text, tooltip="", obj="") -> LongPressButton:
+    b = LongPressButton(text)
+    b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+    b.setToolTip(tooltip)
+    if obj:
+        b.setObjectName(obj)
+    return b
+
+
 class Toolbar(QWidget):
+    """Top panel: drag handle, suggestions or toolbar keys, mode switch, hide."""
     action = pyqtSignal(str)
     suggestion = pyqtSignal(str)
     dragStarted = pyqtSignal()
@@ -85,9 +128,10 @@ class Toolbar(QWidget):
         self.handle.setCursor(Qt.CursorShape.SizeAllCursor)
         self.handle.mousePressEvent = lambda e: self.dragStarted.emit()
         self.lay.addWidget(self.handle)
-        self.expand = _btn("⋯", "Toolbar")
+        self.expand = _lbtn("⋯", "Toolbar keys (hold: toolbar settings)")
         self.expand.setCheckable(True)
         self.expand.clicked.connect(self._refresh)
+        self.expand.longPressed.connect(lambda: self.action.emit("settings:toolbar"))
         self.lay.addWidget(self.expand)
         self.sugg_box = QWidget()
         self.sugg_lay = QHBoxLayout(self.sugg_box)
@@ -98,10 +142,17 @@ class Toolbar(QWidget):
         self.keys_lay.setSpacing(3)
         self.lay.addWidget(self.sugg_box, 1)
         self.lay.addWidget(self.keys_box, 1)
+        self.mode_btn = _lbtn("⧉", "Floating / docked (hold: window settings)")
+        self.mode_btn.setObjectName("modeSwitch")
+        self.mode_btn.setCheckable(True)
+        self.mode_btn.clicked.connect(lambda: self.action.emit("toggle_mode"))
+        self.mode_btn.longPressed.connect(lambda: self.action.emit("settings:window"))
+        self.lay.addWidget(self.mode_btn)
         self.hide_btn = _btn("⌄", "Hide keyboard")
         self.hide_btn.clicked.connect(lambda: self.action.emit("hide"))
         self.lay.addWidget(self.hide_btn)
         self.suggestions: list[str] = []
+        self.floating = False
         self.rebuild_keys()
 
     def rebuild_keys(self):
@@ -113,17 +164,29 @@ class Toolbar(QWidget):
             if kid not in TOOLBAR_KEYS or kid == "hide":
                 continue
             label, tip = TOOLBAR_KEYS[kid]
-            b = _btn(label, tip)
+            b = _lbtn(label, tip + " (hold: toolbar settings)")
             b.setProperty("toolbar_id", kid)
             b.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
             b.clicked.connect(lambda _=False, a=TOOLBAR_ACTIONS[kid]: self.action.emit(a))
+            b.longPressed.connect(lambda: self.action.emit("settings:toolbar"))
             self.keys_lay.addWidget(b)
+        self.setFixedHeight(int(34 * float(self.cfg.get("toolbar_height"))))
+        self.mode_btn.setVisible(bool(self.cfg.get("toolbar_mode_button")))
+        self.hide_btn.setVisible(bool(self.cfg.get("toolbar_hide_button")))
+        self.set_floating(self.floating)
         self._refresh()
 
     def set_floating(self, floating: bool):
-        self.handle.setVisible(floating)
+        self.floating = floating
+        self.handle.setVisible(floating and bool(self.cfg.get("toolbar_drag_handle")))
+        self.mode_btn.setChecked(floating)
+        self.mode_btn.setText("⧉" if floating else "▁")
+        self.mode_btn.setToolTip(("Floating window — click to dock" if floating else
+                                  "Docked — click for a floating window") + " (hold: window settings)")
 
     def set_suggestions(self, words):
+        if not self.cfg.get("toolbar_suggestions"):
+            words = []
         if words == self.suggestions:
             return
         self.suggestions = list(words)
