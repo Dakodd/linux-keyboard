@@ -58,6 +58,8 @@ DEFAULTS = {
     "toolbar_mode_button": True,       # floating / docked switch on the right
     "toolbar_hide_button": True,
     "toolbar_drag_handle": True,       # ⠿ handle in floating mode
+    "drag_handle_size": 1.0,           # scale of the drag handle (width and glyph)
+    "resize_grip_size": 28,            # px, corner for resizing the floating window
     "toolbar_suggestions": True,       # show word suggestions in the top panel
     "clipboard_history": True,
     "clipboard_history_size": 30,

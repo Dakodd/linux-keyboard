@@ -249,6 +249,7 @@ class SettingsDialog(QDialog):
         f.addRow(self.check("toolbar_hide_button", "Hide keyboard button"))
         f.addRow(self.check("toolbar_drag_handle", "Drag handle in floating mode"))
         f.addRow("Panel height:", self.dspin("toolbar_height", 0.6, 2.5, 0.1))
+        f.addRow("Drag handle size:", self.dspin("drag_handle_size", 0.5, 4.0, 0.1))
         v.addLayout(f)
         v.addWidget(QLabel("Toolbar buttons — checked ones are shown, in this order "
                            "(tip: hold any toolbar button to open this page):"))
@@ -319,6 +320,8 @@ class SettingsDialog(QDialog):
         f.addRow(self.check("animations", "Smooth slide / fade animations"))
         f.addRow("Animation duration:", self.spin("animation_ms", 50, 1000, 10, " ms"))
         f.addRow(self.check("always_on_top", "Always on top"))
+        f.addRow("Drag handle size (top panel, floating):", self.dspin("drag_handle_size", 0.5, 4.0, 0.1))
+        f.addRow("Resize corner size (floating):", self.spin("resize_grip_size", 12, 96, 2, " px"))
         screens = [("", "Primary screen")] + [(s.name(), s.name()) for s in self.app.qapp.screens()]
         f.addRow("Screen:", self.combo("screen", screens))
         f.addRow(QLabel("<b>Showing and hiding</b>"))

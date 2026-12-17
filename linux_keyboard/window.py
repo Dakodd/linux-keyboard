@@ -111,6 +111,27 @@ class X11Props:
         self.d.flush()
 
 
+class BigSizeGrip(QSizeGrip):
+    """Size grip with a configurable, clearly visible corner."""
+
+    def __init__(self, parent, cfg):
+        super().__init__(parent)
+        self.cfg = cfg
+
+    def paintEvent(self, _):
+        from PyQt6.QtGui import QColor, QPainter, QPen
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        col = QColor(self.cfg.colors()["text"])
+        col.setAlphaF(0.6)
+        w, h = self.width(), self.height()
+        p.setPen(QPen(col, max(1.5, w / 14)))
+        for i in range(1, 4):           # three diagonal stripes in the bottom-right corner
+            d = w * i / 4
+            p.drawLine(int(w - d), h - 2, w - 2, int(h - d))
+        p.end()
+
+
 class KeyboardWindow(QWidget):
     action = pyqtSignal(str)
     geometrySaved = pyqtSignal()
@@ -144,7 +165,7 @@ class KeyboardWindow(QWidget):
         bottom = QHBoxLayout()
         bottom.setContentsMargins(0, 0, 0, 0)
         bottom.addStretch(1)
-        self.grip = QSizeGrip(self)
+        self.grip = BigSizeGrip(self, cfg)
         bottom.addWidget(self.grip, 0, Qt.AlignmentFlag.AlignBottom | Qt.AlignmentFlag.AlignRight)
         self.grip_row = QWidget()
         self.grip_row.setLayout(bottom)
@@ -174,6 +195,9 @@ class KeyboardWindow(QWidget):
             if visible:
                 self.show()
         self.toolbar.setVisible(bool(self.cfg.get("show_toolbar")))
+        grip = int(self.cfg.get("resize_grip_size"))
+        self.grip.setFixedSize(grip, grip)
+        self.grip_row.setFixedHeight(grip)
         self.toolbar.rebuild_keys()
         self.view.rebuild()
         self.place()

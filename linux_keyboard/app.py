@@ -32,6 +32,7 @@ REBUILD_KEYS = {"number_row", "number_hints", "show_language_key", "show_emoji_k
                 "theme", "custom_colors", "key_borders", "key_radius", "key_gap", "font_scale", "show_key_hints",
                 "one_handed", "one_handed_width", "opacity", "show_toolbar", "toolbar_keys", "always_on_top",
                 "toolbar_height", "toolbar_mode_button", "toolbar_hide_button", "toolbar_drag_handle",
+                "drag_handle_size", "resize_grip_size",
                 "mode", "dock_edge", "dock_width", "dock_height", "reserve_space", "height_scale", "screen", "*"}
 
 

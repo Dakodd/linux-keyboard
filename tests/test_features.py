@@ -294,3 +294,13 @@ def test_gesture_live_preview(app):
     QTest.mouseRelease(view, Qt.MouseButton.LeftButton, pos=pts[-1])
     assert not view.preview.isVisible()
     assert app.engine.buffer.endswith("hello")
+
+
+def test_drag_handle_and_grip_sizes(app):
+    app.set_mode("float")
+    app.cfg.set("drag_handle_size", 2.0)
+    assert app.window.toolbar.handle.width() == int(34 * 1.6 * 2.0)
+    app.cfg.set("resize_grip_size", 48)
+    assert app.window.grip.width() == 48 and app.window.grip_row.height() == 48
+    app.cfg.set("toolbar_height", 1.5)
+    assert app.window.toolbar.handle.width() == int(51 * 1.6 * 2.0)

@@ -55,7 +55,7 @@ def stylesheet(colors: dict, font_scale: float = 1.0) -> str:
     QPushButton#emoji {{ background: transparent; font-size: {fs + 8}px; padding: 0; }}
     QPushButton#clip {{ text-align: left; padding: 6px; background: {colors['key']}; }}
     QLabel {{ color: {colors['text']}; }}
-    QLabel#handle {{ color: {colors['text']}; font-size: {fs}px; }}
+    QLabel#handle {{ color: {colors['text']}; background: {colors['functional']}; border-radius: 6px; }}
     """
 
 
@@ -126,6 +126,7 @@ class Toolbar(QWidget):
         self.handle.setObjectName("handle")
         self.handle.setToolTip("Drag to move")
         self.handle.setCursor(Qt.CursorShape.SizeAllCursor)
+        self.handle.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.handle.mousePressEvent = lambda e: self.dragStarted.emit()
         self.lay.addWidget(self.handle)
         self.expand = _lbtn("⋯", "Toolbar keys (hold: toolbar settings)")
@@ -170,7 +171,11 @@ class Toolbar(QWidget):
             b.clicked.connect(lambda _=False, a=TOOLBAR_ACTIONS[kid]: self.action.emit(a))
             b.longPressed.connect(lambda: self.action.emit("settings:toolbar"))
             self.keys_lay.addWidget(b)
-        self.setFixedHeight(int(34 * float(self.cfg.get("toolbar_height"))))
+        height = int(34 * float(self.cfg.get("toolbar_height")))
+        self.setFixedHeight(height)
+        scale = float(self.cfg.get("drag_handle_size"))
+        self.handle.setFixedWidth(int(height * 1.6 * scale))
+        self.handle.setStyleSheet(f"font-size: {max(10, int(height * 0.75 * min(scale, 1.6)))}px;")
         self.mode_btn.setVisible(bool(self.cfg.get("toolbar_mode_button")))
         self.hide_btn.setVisible(bool(self.cfg.get("toolbar_hide_button")))
         self.set_floating(self.floating)
