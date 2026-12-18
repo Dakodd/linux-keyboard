@@ -33,7 +33,7 @@ env.update({
     "XDG_CONFIG_HOME": str(WORK / "config"), "XDG_DATA_HOME": str(WORK / "data"),
     "XDG_RUNTIME_DIR": str(WORK / "run"), "LINUX_KEYBOARD_SOCKET": str(WORK / "run" / "lk.sock"),
     "QT_LINUX_ACCESSIBILITY_ALWAYS_ON": "1", "QT_ACCESSIBILITY": "1", "PYTHONPATH": str(ROOT),
-    "NO_AT_BRIDGE": "0", "GSETTINGS_BACKEND": "memory",
+    "NO_AT_BRIDGE": "0", "GSETTINGS_BACKEND": "memory", "LINUX_KEYBOARD_OFFLINE": "1",
 })
 (WORK / "run").mkdir(mode=0o700)
 os.environ.update({k: env[k] for k in ("LINUX_KEYBOARD_SOCKET", "XDG_RUNTIME_DIR")})

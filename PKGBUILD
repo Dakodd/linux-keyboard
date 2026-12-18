@@ -1,7 +1,7 @@
 # Maintainer: Linux Keyboard contributors
 # Build from the cloned repository:  makepkg -si
 pkgname=linux-keyboard
-pkgver=1.2.0
+pkgver=1.3.0
 pkgrel=1
 pkgdesc="On-screen keyboard for KDE Plasma with HeliBoard features (layouts, popups, suggestions, floating/docked)"
 arch=('any')

@@ -88,6 +88,8 @@ def diagnose():
     if reply:
         print(f"reserve space: {reply.get('reserve', '?')}")
         print(f"show on click / tap: {reply.get('click', '?')}")
+        for name, st in (reply.get("dictionaries") or {}).items():
+            print(f"dictionary {name}: {st}")
         rules = [r for r in ("/etc/udev/rules.d/71-linux-keyboard-pointer.rules",) if os.path.exists(r)]
         if not rules:
             print("   click rule not installed: without it a click into an already focused field cannot be\n"

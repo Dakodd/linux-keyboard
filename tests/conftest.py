@@ -16,6 +16,7 @@ def isolated_home(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
     monkeypatch.setenv("LINUX_KEYBOARD_SOCKET", str(tmp_path / "run" / "lk.sock"))
+    monkeypatch.setenv("LINUX_KEYBOARD_OFFLINE", "1")         # no network in tests
     (tmp_path / "run").mkdir()
     yield tmp_path
 

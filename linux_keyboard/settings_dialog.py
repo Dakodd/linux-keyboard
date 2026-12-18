@@ -197,6 +197,16 @@ class SettingsDialog(QDialog):
         f.addRow(self.check("space_after_suggestion", "Insert space after picking a suggestion"))
         f.addRow(self.check("learn_words", "Learn new words (personal dictionary)"))
         f.addRow(self.check("incognito", "Incognito mode (never learn)"))
+        f.addRow(self.check("auto_download_dictionaries",
+                            "Download large dictionaries automatically (50k words per language, FrequencyWords)"))
+        dl_status = QLabel("\n".join(f"{d}: {self.app.downloader.status(d)}" for d in self.app.dictionary_names()))
+        dl_status.setObjectName("dictionary_status")
+        f.addRow("Dictionaries:", dl_status)
+        dl = QPushButton("Download / update dictionaries now")
+        dl.clicked.connect(lambda: (self.app.download_dictionaries(force=True),
+                                    dl_status.setText("\n".join(f"{d}: {self.app.downloader.status(d)}"
+                                                                for d in self.app.dictionary_names()))))
+        f.addRow(dl)
         clear = QPushButton("Clear personal dictionaries")
         clear.clicked.connect(self._clear_dicts)
         f.addRow(clear)

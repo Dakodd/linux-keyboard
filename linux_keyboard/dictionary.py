@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 
 from .config import data_home
@@ -19,7 +20,8 @@ def _edits1(word: str, alphabet: str):
 
 
 class Dictionary:
-    def __init__(self, lang: str, user_dir: Path | None = None, base_dir: Path | None = None):
+    def __init__(self, lang: str, user_dir: Path | None = None, base_dir: Path | None = None,
+                 downloaded: Path | None = None):
         self.lang = lang
         self.words: dict[str, float] = {}
         self.user: dict[str, int] = {}
@@ -30,11 +32,29 @@ class Dictionary:
             n = len(tokens)
             for i, w in enumerate(tokens):
                 self.words.setdefault(w.lower(), float(n - i) / n * 10)
+        # large downloaded frequency list (see downloader.py): "word count" per line
+        big = downloaded if downloaded is not None else data_home() / "dicts" / f"{lang}.txt"
+        self.downloaded = 0
+        if big.exists():
+            rows = []
+            for line in big.read_text(encoding="utf-8").splitlines():
+                parts = line.split()
+                if len(parts) == 2 and parts[1].isdigit():
+                    rows.append((parts[0], int(parts[1])))
+            if rows:
+                top = math.log(max(c for _, c in rows) + 1)
+                for w, c in rows:
+                    sc = 10.0 * math.log(c + 1) / top
+                    if sc > self.words.get(w, 0.0):
+                        self.words[w] = sc
+                self.downloaded = len(rows)
         try:
             self.user = {k: int(v) for k, v in json.loads(self.user_path.read_text(encoding="utf-8")).items()}
         except (FileNotFoundError, ValueError):
             self.user = {}
         self.alphabet = "".join(sorted({c for w in list(self.words) + list(self.user) for c in w if c.isalpha()}))
+        self._all = None
+        self._index = None
 
     def score(self, word: str) -> float:
         w = word.lower()
@@ -45,7 +65,19 @@ class Dictionary:
         return w in self.words or w in self.user
 
     def all_words(self) -> list[str]:
-        return list(set(self.words) | set(self.user))
+        if self._all is None:
+            self._all = list(set(self.words) | set(self.user))
+        return self._all
+
+    def index(self) -> dict:
+        """(first letter, last letter) -> words; used by the gesture decoder."""
+        if self._index is None:
+            idx: dict = {}
+            for w in self.all_words():
+                if len(w) > 1:
+                    idx.setdefault((w[0], w[-1]), []).append(w)
+            self._index = idx
+        return self._index
 
     def suggest(self, prefix: str, limit: int = 3) -> list[str]:
         if not prefix:
@@ -72,6 +104,9 @@ class Dictionary:
         w = word.lower().strip("'-")
         if len(w) < 2 or not any(c.isalpha() for c in w) or any(c.isdigit() for c in w):
             return
+        if w not in self.user and w not in self.words:
+            self._all = None
+            self._index = None
         self.user[w] = self.user.get(w, 0) + 1
         for c in w:
             if c.isalpha() and c not in self.alphabet:

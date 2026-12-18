@@ -370,3 +370,105 @@ def test_click_without_text_focus_does_nothing(app, qtbot):
     app._on_pointer_press()
     qtbot.wait(400)
     assert not app.visible()
+
+
+def test_gesture_trail_paints(app):
+    view = app.window.view
+    view.swipe_mode = "gesture"
+    view.gesture_points = [(10.0, 10.0, 0.0), (60.0, 40.0, 0.05), (120.0, 20.0, 0.1)]
+    view.grab()                      # forces paintEvent with the trail
+    view.swipe_mode = None
+
+
+# ----------------------------------------------------- dwell (pause) timing --
+def timed_line(points, pauses, speed=600.0, dt=0.012):
+    """Straight segments between points; ``pauses`` = {index: seconds} rest at that point."""
+    out, t = [], 0.0
+    for idx, ((x1, y1), (x2, y2)) in enumerate(zip(points, points[1:])):
+        if idx in pauses:
+            for _ in range(int(pauses[idx] / dt)):
+                out.append((x1 + 0.5, y1 - 0.5, t))
+                t += dt
+        steps = max(2, int(math.dist((x1, y1), (x2, y2)) / speed / dt))
+        for i in range(steps):
+            out.append((x1 + (x2 - x1) * i / steps, y1 + (y2 - y1) * i / steps, t))
+            t += dt
+    out.append((points[-1][0], points[-1][1], t))
+    return out
+
+
+import math  # noqa: E402
+
+
+def test_pause_decides_between_same_shape_words():
+    c = qwerty_centers()
+    dec = GestureDecoder(c, 40.0)
+    words = ["tip", "top", "tup", "typ"]
+    on_o = timed_line([c["t"], c["o"], c["p"]], {1: 0.25})     # straight t→p, rest on O
+    on_i = timed_line([c["t"], c["i"], c["p"]], {1: 0.25})     # straight t→p, rest on I
+    assert dec.decode(on_o, words)[0] == "top"
+    assert dec.decode(on_i, words)[0] == "tip"
+
+
+def test_pause_does_not_override_shape_for_clear_paths():
+    c = qwerty_centers()
+    dec = GestureDecoder(c, 40.0)
+    # "hello" drawn quickly without pauses still decodes by shape
+    fast = timed_line([c[ch] for ch in "helo"], {})
+    assert dec.decode(fast, ["hello", "help", "hero", "halo"])[0] == "hello"
+
+
+def test_unknown_word_letters_come_from_pauses():
+    c = qwerty_centers()
+    dec = GestureDecoder(c, 40.0)
+    path = timed_line([c["q"], c["e"], c["p"]], {1: 0.3})       # passes w, r, t, y, u, i, o
+    assert dec.letters(path) == "qep"
+
+
+def test_long_pause_on_double_letter():
+    c = qwerty_centers()
+    dec = GestureDecoder(c, 40.0)
+    words = ["helo", "hello"]
+    long_l = timed_line([c[ch] for ch in "helo"], {2: 0.45})
+    assert dec.decode(long_l, words)[0] == "hello"
+
+
+# --------------------------------------------------- dictionary download --
+def test_clean_wordlist():
+    from linux_keyboard.downloader import clean_wordlist
+    text = "я 500\nне 400\nПривет 300\nпривет 5\n123 900\nx 50\nкое-что 30\nбу! 20\nбред\n"
+    assert clean_wordlist(text, "ru") == [("я", 500), ("не", 400), ("привет", 305), ("кое-что", 30)]
+
+
+def test_download_and_use_dictionary(qtbot, tmp_path, monkeypatch):
+    """Download pipeline (file:// URL: the sandbox intercepts local HTTP), then the big list is used."""
+    from linux_keyboard.config import Config
+    from linux_keyboard.dictionary import Dictionary
+    from linux_keyboard.downloader import DictionaryDownloader
+    src = tmp_path / "src"
+    src.mkdir()
+    alpha = "абвгдежзиклмнопрстуфхцчшщэюя"
+    filler = "\n".join(f"{alpha[i % 28]}{alpha[i // 28]}ка {300 - i}" for i in range(250))
+    (src / "ru.txt").write_text("привет 1000\nпривычка 900\nпример 800\n123 5\n" + filler, encoding="utf-8")
+    monkeypatch.delenv("LINUX_KEYBOARD_OFFLINE")
+    cfg = Config(tmp_path / "s.json")
+    cfg.set("dictionary_url", src.as_uri() + "/{lang}.txt")
+    dl = DictionaryDownloader(cfg)
+    with qtbot.waitSignal(dl.finished, timeout=5000) as sig:
+        dl.ensure(["ru"])
+    assert sig.args[0] == "ru" and sig.args[1] > 100
+    assert "words" in dl.status("ru")
+    d = Dictionary("ru", user_dir=tmp_path)
+    assert d.downloaded > 100 and d.suggest("прив")[:2] == ["привет", "привычка"]
+    assert "123" not in d.words
+    with qtbot.waitSignal(dl.failed, timeout=5000):
+        dl.ensure(["xx"])
+    assert "failed" in dl.status("xx")
+
+
+def test_offline_env_blocks_download(tmp_path):
+    from linux_keyboard.config import Config
+    from linux_keyboard.downloader import DictionaryDownloader
+    dl = DictionaryDownloader(Config(tmp_path / "s.json"))
+    dl.ensure(["ru"])
+    assert dl.active == {}

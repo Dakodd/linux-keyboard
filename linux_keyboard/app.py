@@ -164,6 +164,11 @@ class KeyboardApp(QObject):
         self.kwin_reports = []
         self.dbus_adaptor = make_dbus_adaptor(self)
         self._setup_pointer()
+        from .downloader import DictionaryDownloader
+        self.downloader = DictionaryDownloader(self.cfg, self)
+        self.downloader.finished.connect(self._dictionary_ready)
+        self.downloader.failed.connect(lambda lang, err: print(f"[linux-keyboard] dictionary {lang}: {err}"))
+        QTimer.singleShot(3000, self.download_dictionaries)
         self._update_reserve()
         if getattr(args, "command", "") == "settings":
             QTimer.singleShot(0, lambda: self.open_settings(getattr(args, "arg", "")))
@@ -207,6 +212,8 @@ class KeyboardApp(QObject):
             self.window.apply_config()
             if self.bubble:
                 self.bubble.apply_config()
+        if key in ("languages", "auto_download_dictionaries", "*"):
+            QTimer.singleShot(0, self.download_dictionaries)
         if key in ("languages", "*"):
             if self.engine.lang_id not in self.engine.enabled_languages():
                 self.engine.set_language(self.engine.enabled_languages()[0])
@@ -231,6 +238,22 @@ class KeyboardApp(QObject):
         if key in ("show_suggestions", "incognito", "learn_words", "toolbar_suggestions"):
             self.engine.update_suggestions()
             self.engine.notify()
+
+    def dictionary_names(self):
+        return sorted({self.languages[l].dict_name for l in self.engine.enabled_languages()})
+
+    def download_dictionaries(self, force=False):
+        if getattr(self, "_closed", False):
+            return
+        self.downloader.ensure(self.dictionary_names(), force=force)
+
+    def _dictionary_ready(self, lang, count):
+        if getattr(self, "_closed", False):
+            return
+        print(f"[linux-keyboard] dictionary {lang}: {count} words downloaded")
+        self.engine._dicts.pop(lang, None)       # reloaded with the big list on next use
+        self.engine.update_suggestions()
+        self.engine.notify()
 
     def reload_layouts(self):
         self.languages.clear()
@@ -491,6 +514,8 @@ class KeyboardApp(QObject):
 
     def _update_bubble(self):
         """⌨ button: guarantees a way back when the keyboard is hidden but a text field has focus."""
+        if getattr(self, "_closed", False):
+            return
         if self.bubble is None:
             return
         mode = self.bubble_mode()
@@ -585,6 +610,7 @@ class KeyboardApp(QObject):
     def status(self):
         return {"visible": self.visible(), "animating": self.window.animating(),
                 "reserve": self.reserve_state(), "click": self.click_state(),
+                "dictionaries": {d: self.downloader.status(d) for d in self.dictionary_names()},
                 "bubble": ([self.bubble.x(), self.bubble.y(), self.bubble.width(), self.bubble.height()]
                            if self.bubble is not None and self.bubble.isVisible() else None),
                 "gesture": self.window.view.gesture_word if self.window.view.swipe_mode == "gesture" else "", "mode": self.cfg.get("mode"),
@@ -606,11 +632,14 @@ class KeyboardApp(QObject):
             "AT-SPI auto show": self.atspi_state,
             "Reserve space": self.reserve_state(),
             "Show on click / tap": self.click_state(),
+            "Dictionaries": "; ".join(f"{d}: {self.downloader.status(d)}" for d in self.dictionary_names()),
             "Control socket": self.socket_path,
         }
 
     # -------------------------------------------------------------- AT-SPI --
     def _setup_atspi(self):
+        if getattr(self, "_closed", False):
+            return
         want = self.cfg.get("auto_show") or self.cfg.get("auto_hide")
         if want and self.watcher is None:
             self.watcher = QProcess(self)
@@ -737,6 +766,8 @@ class KeyboardApp(QObject):
         QTimer.singleShot(250, lambda: self._check_click(pressed_at))
 
     def _check_click(self, pressed_at):
+        if getattr(self, "_closed", False):
+            return
         if self.visible() or not self.cfg.get("auto_show"):
             return
         if self._manual_hide_at >= pressed_at - 0.3:
@@ -783,6 +814,8 @@ class KeyboardApp(QObject):
             self.window.update_title()
 
     def cleanup(self):
+        self._closed = True
+        self.engine.listeners.clear()          # no late timer may touch destroyed widgets
         self.hide_timer.stop()
         if getattr(self, "pointer", None) is not None:
             self.pointer.stop()

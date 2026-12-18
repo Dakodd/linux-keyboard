@@ -26,7 +26,9 @@ linux_keyboard/
   settings_dialog.py settings window (sections like HeliBoard)
   kde.py             org.kde.keyboard D-Bus: switch / follow the active KDE layout
   kwin.py            loads data/kwin_reserve.js into KWin over D-Bus (moves windows out of the dock's way)
-  gesture.py         gesture (swipe) typing decoder: path vs. word templates + frequency prior
+  gesture.py         gesture (swipe) typing decoder: shape (path vs. word templates) + timing
+                     (pauses/turns aligned with letters by DP) + frequency prior
+  downloader.py      auto-download of FrequencyWords lists into ~/.local/share/linux-keyboard/dicts
   pointer_monitor.py reads pointer devices only (BTN_LEFT/BTN_TOUCH, never devices with letter keys)
                      to show the keyboard on click/tap into an already focused field
   atspi_watcher.py   separate process: AT-SPI focus events -> JSON lines on stdout
@@ -82,7 +84,9 @@ tests/e2e/run_e2e.sh [shot.png]  # end-to-end only
 
 Rules:
 
-- Tests must never touch the user's real desktop session, `~/.config` or `~/.local/share`.
+- Tests must never touch the user's real desktop session, `~/.config` or `~/.local/share`, the
+  real dconf database (`GSETTINGS_BACKEND=memory`) or the network (`LINUX_KEYBOARD_OFFLINE=1`).
+  This sandbox intercepts even 127.0.0.1 HTTP, so download tests use file:// URLs.
   `tests/conftest.py` redirects XDG dirs; the e2e test uses its own Xvfb display and `dbus-run-session`.
 - In e2e, start the keyboard **before** the target app (as autostart does) so the app registers
   with the accessibility bus.

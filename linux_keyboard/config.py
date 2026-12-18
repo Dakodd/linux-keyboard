@@ -49,6 +49,9 @@ DEFAULTS = {
     "learn_words": True,
     "incognito": False,
     "space_after_suggestion": True,
+    "auto_download_dictionaries": True,   # fetch large word lists for the enabled languages
+    "dictionary_url": "",                 # "" = FrequencyWords (see downloader.py); {lang} placeholder
+    "dictionary_max_words": 50000,
 
     # --- toolbar
     "show_toolbar": True,
