@@ -153,7 +153,10 @@ def parse_language(data: dict, source: str = "") -> Language:
         code, shift = _parse_ref(ref)
         if code is not None:
             charmap[ch] = (code, shift)
-            if not shift and ch.upper() != ch and len(ch.upper()) == 1:
+            # A digit key's shifted level is the digit itself on AZERTY-like layouts,
+            # never the capital (fr: é on '2' -> Shift+2 types '2', not 'É').
+            if (not shift and ch.upper() != ch and len(ch.upper()) == 1
+                    and not (isinstance(ref, str) and ref.isdigit())):
                 charmap.setdefault(ch.upper(), (code, True))
     return Language(
         id=data["id"], name=data.get("name", data["id"]), short=data.get("short", data["id"][:2].upper()),

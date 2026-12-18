@@ -381,7 +381,7 @@ class KeyboardWindow(QWidget):
             self.x11.set_type(self.winId(), "dock" if self.wants_dock_type() else "utility")
             self.x11.set_no_focus(self.winId())
             self.x11.set_skip_taskbar(self.winId())
-        if not self.animating():
+        if not self.animating() and not self._applying:   # animate_show: _anim_done places it
             QTimer.singleShot(0, self.place)
 
     def _remap(self):
@@ -458,6 +458,8 @@ class LauncherBubble(QWidget):
         self.btn.setFixedSize(52, 52)
         lay.addWidget(self.btn)
         self.btn.clicked.connect(self.clicked.emit)
+        # caption 'Launcher — Linux Keyboard': must not start with the KWin script's keyboard mark
+        self.setWindowTitle("Launcher")
         self.x11 = X11Props()
         self.apply_config()
 

@@ -49,6 +49,33 @@ def enable_a11y_bus():
         return None
 
 
+def die_with_parent():
+    """Get SIGTERM when the keyboard process dies (PR_SET_PDEATHSIG), so an orphaned
+    watcher does not keep running and keep the accessibility flag on."""
+    try:
+        import ctypes
+        import signal
+        ctypes.CDLL(None, use_errno=True).prctl(1, signal.SIGTERM)   # PR_SET_PDEATHSIG
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def install_exit_handler(handler):
+    """Run ``handler`` on SIGTERM / SIGINT from inside the GLib main loop.
+
+    Atspi.event_main() runs GLib's loop in C, so Python-level ``signal.signal``
+    handlers would only run at the next AT-SPI callback (often never before the
+    keyboard falls back to SIGKILL). GLib's own Unix signal source runs at once.
+    """
+    import signal
+    import warnings
+    from gi.repository import GLib
+    with warnings.catch_warnings():     # newer PyGObject: deprecated in favour of GLibUnix
+        warnings.simplefilter("ignore")
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            GLib.unix_signal_add(GLib.PRIORITY_HIGH, sig, handler)
+
+
 def main():
     try:
         import gi
@@ -58,20 +85,18 @@ def main():
         emit({"event": "error", "message": f"AT-SPI unavailable: {exc}"})
         return 2
 
+    die_with_parent()
     previous = None
     if "--no-enable" not in sys.argv:
         previous = enable_a11y_bus()
     if previous is False:
         # put the flag back when the keyboard stops us (SIGTERM / SIGINT)
-        import signal
-
         def restore(*_):
             try:
                 _a11y_enabled(False)
             finally:
                 os._exit(0)
-        signal.signal(signal.SIGTERM, restore)
-        signal.signal(signal.SIGINT, restore)
+        install_exit_handler(restore)
         emit({"event": "info", "message": "accessibility enabled for this session; restored on exit"})
     Atspi.init()
     own_pid = int(os.environ.get("LINUX_KEYBOARD_PID", "0"))

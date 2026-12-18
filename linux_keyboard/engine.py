@@ -92,7 +92,9 @@ class Engine:
         self._last_mod_tap[mod] = now
         if not self.cfg.get("sticky_modifiers"):
             self.mods[mod] = OFF if state == LOCKED else LOCKED
-        elif state in (OFF, AUTO):
+        elif state == AUTO:              # one tap cancels auto-capitalisation
+            self.mods[mod] = OFF
+        elif state == OFF:
             self.mods[mod] = ONESHOT
         elif state == ONESHOT:
             self.mods[mod] = LOCKED if quick else OFF
@@ -209,7 +211,8 @@ class Engine:
             return
         if is_sep and word:
             corrected = None
-            if self.cfg.get("auto_correct") and not self.password and not self.terminal:
+            if self.cfg.get("auto_correct") and not self.password and not self.terminal \
+                    and word != getattr(self, "_reverted_word", None):
                 corrected = self.dictionary().correction(word)
             if corrected and corrected != word:
                 for _ in word:
@@ -307,6 +310,7 @@ class Engine:
                 self.backend.tap(KEY["BACKSPACE"])
             self.output(original)
             self.buffer = self.buffer[: -(len(corrected) + len(sep))] + original
+            self._reverted_word = original   # do not re-correct it on the next separator
             self._last_autocorrect = None
         else:
             self.backend.tap(KEY["BACKSPACE"])
@@ -345,8 +349,11 @@ class Engine:
         if self.combo_active():
             code = key.code
             shift = False
-            if code is None:
-                route = self._key_for(text.lower()) or us_char_to_key(text.lower())
+            # The key's own code is its physical position in this language's layout; when
+            # another XKB layout is active, route by the letter so Ctrl+A stays Ctrl+A.
+            route = self._key_for(text.lower())
+            if code is None or (route and self._effective_layout() is not self.lang):
+                route = route or us_char_to_key(text.lower())
                 if route:
                     code, shift = route
             if code is None:

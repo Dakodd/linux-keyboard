@@ -9,7 +9,7 @@
         "Category": "Accessibility",
         "Authors": [{ "Name": "Linux Keyboard contributors" }],
         "License": "GPL-3.0-or-later",
-        "Version": "1.3.0",
+        "Version": "1.4.0",
         "FormFactors": ["desktop", "tablet", "handset"]
     },
     "KPackageStructure": "Plasma/Applet",

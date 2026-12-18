@@ -42,7 +42,8 @@ def expect_back(mode, name):
 
 
 def hide_with_button():
-    st = E.send("status")
+    # the ⌄ button moves while the keyboard slides in: click it only when it has arrived
+    st = E.wait(lambda: (s := E.send("status"))["visible"] and not s["animating"] and s, timeout=3) or E.send("status")
     # the ⌄ button sits at the right end of the top panel
     x, y, w, _ = st["geometry"]
     E.click_at(x + w - 14, y + 16)

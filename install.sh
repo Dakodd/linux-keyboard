@@ -94,6 +94,10 @@ cp "$SRC/packaging/linux-keyboard.svg" "$SHARE/icons/hicolor/scalable/apps/linux
   echo "$SHARE/applications/linux-keyboard.desktop"
   echo "$SHARE/icons/hicolor/scalable/apps/linux-keyboard.svg"
 } > "$MANIFEST"
+# keep the udev-rule markers across re-installs (rm -rf above dropped the old manifest),
+# so a later ./uninstall.sh still removes the rules from /etc
+[ -e /etc/udev/rules.d/70-linux-keyboard-uinput.rules ] && echo "uinput-rule" >> "$MANIFEST"
+[ -e /etc/udev/rules.d/71-linux-keyboard-pointer.rules ] && echo "click-rule" >> "$MANIFEST"
 
 if [ "$AUTOSTART" = 1 ]; then
   AUTODIR="${XDG_CONFIG_HOME:-$HOME/.config}/autostart"

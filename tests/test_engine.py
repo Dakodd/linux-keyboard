@@ -224,3 +224,73 @@ def test_terminal_disables_suggestions(make_engine):
     e.set_context(None, terminal=True)
     type_chars(e, "keyb")
     assert e.suggestions == []
+
+
+def _french(make_engine, **kw):
+    e = make_engine(languages=["en", "fr"], current_language="fr", auto_capitalization=False, **kw)
+    e.system_layout = "fr"
+    return e
+
+
+def test_french_shifted_accented_capitals_are_pasted_not_digits(make_engine):
+    e = _french(make_engine)
+    for ch in "ÉÈÇÀ":
+        assert e.lang.key_for_char(ch) is None   # Shift + the digit key types the digit
+    e.tap_modifier("shift")
+    e.press(char_key("é", code=None))
+    assert "shift+2" not in taps(e)
+    assert e.pasted == ["É"]
+    e.pasted.clear()
+    e.backend.events.clear()
+    e.press(char_key("é", code=None))            # lowercase still uses the key
+    assert taps(e) == ["2"] and e.pasted == []
+
+
+def test_russian_shift_derived_capitals_still_mapped(make_engine):
+    from linux_keyboard.layouts import load_languages
+    ru = load_languages()["ru"]
+    assert ru.key_for_char("Ъ") == (KEY["RIGHTBRACE"], True)
+
+
+def test_shift_tap_cancels_autocap(make_engine):
+    e = make_engine()
+    e.set_context("")
+    assert e.mods["shift"] == AUTO
+    e.tap_modifier("shift")
+    assert e.mods["shift"] == OFF
+    type_chars(e, "a")
+    assert taps(e) == ["a"]
+    e.tap_modifier("shift")
+    assert e.mods["shift"] == ONESHOT
+
+
+def test_ctrl_combo_follows_active_layout_when_it_differs(make_engine):
+    e = make_engine(languages=["en", "fr"], current_language="fr")
+    e.system_layout = "us"                        # KDE has no fr layout / sync off
+    fr_a = next(k for row in e.lang.rows for k in row if k.text == "a")
+    e.tap_modifier("ctrl")
+    e.press(fr_a)
+    assert taps(e) == ["ctrl+a"]                  # not ctrl+q (physical AZERTY position)
+    e.backend.events.clear()
+    e.system_layout = "fr"
+    e.tap_modifier("ctrl")
+    e.press(fr_a)
+    assert taps(e) == ["ctrl+q"]                  # AZERTY active: physical key is right
+
+
+def test_reverted_autocorrect_is_not_corrected_again(make_engine):
+    e = make_engine(auto_correct=True, auto_capitalization=False, learn_words=False)
+    e.set_context("")
+    type_chars(e, "keybaord ")
+    assert e.buffer == "keyboard "
+    e.backspace()
+    assert e.buffer == "keybaord"
+    type_chars(e, " ")
+    assert e.buffer == "keybaord "
+
+
+def test_french_punctuation_uses_keycodes(make_engine):
+    e = _french(make_engine)
+    type_chars(e, "a.b-c'd?")
+    assert e.pasted == []
+    assert taps(e) == ["q", "shift+comma", "b", "6", "c", "4", "d", "shift+m"]

@@ -483,6 +483,13 @@ class KeyboardView(QWidget):
                               int(min(rect.width(), 60)), int(rect.height()), selected=0)
 
     def hideEvent(self, e):
+        # The release never arrives once the window is unmapped: stop repeat/gesture state here
+        self._cancel_timers()
+        self._preview_timer.stop()
+        self.pressed = None
+        self.popup_open = False
+        self.swipe_mode = None
+        self.gesture_points = []
         try:
             self.popup.hide()
             self.preview.hide()

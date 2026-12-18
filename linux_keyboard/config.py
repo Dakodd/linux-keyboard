@@ -155,6 +155,8 @@ class Config:
         for k, v in stored.items():
             if k in DEFAULTS:
                 self.data[k] = v
+        if isinstance(self.data.get("launcher_bubble"), bool):   # 1.x stored a bool
+            self.data["launcher_bubble"] = "always" if self.data["launcher_bubble"] else "off"
         if version < self.VERSION:
             self.save()
 

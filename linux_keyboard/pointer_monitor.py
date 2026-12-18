@@ -16,7 +16,8 @@ import struct
 from PyQt6.QtCore import QObject, QSocketNotifier, QTimer, pyqtSignal
 
 EV_KEY = 0x01
-BTN_LEFT, BTN_TOUCH, BTN_STYLUS = 0x110, 0x14A, 0x14B
+BTN_LEFT, BTN_TOUCH, BTN_STYLUS, BTN_TOOL_FINGER = 0x110, 0x14A, 0x14B, 0x145
+INPUT_PROP_DIRECT = 0x01
 POINTER_BUTTONS = (BTN_LEFT, BTN_TOUCH)
 KEY_A, KEY_SPACE = 30, 57
 _EVENT = struct.Struct("llHHi")
@@ -53,6 +54,17 @@ def is_pointer(bits: bytes) -> bool:
     return pointer and not keyboard
 
 
+def is_touchpad(fd) -> bool:
+    """Indirect device with finger tools: BTN_TOUCH there is a resting finger, not a click."""
+    try:
+        props = bytearray(4)
+        fcntl.ioctl(fd, _ioc_read(0x09, len(props)), props)          # EVIOCGPROP
+        direct = bool(props[INPUT_PROP_DIRECT // 8] & (1 << (INPUT_PROP_DIRECT % 8)))
+        return not direct and has_bit(key_bits(fd), BTN_TOOL_FINGER)
+    except OSError:
+        return False
+
+
 class PointerMonitor(QObject):
     pressed = pyqtSignal()
 
@@ -61,6 +73,7 @@ class PointerMonitor(QObject):
         self.pattern = pattern
         self.devices: dict[str, tuple[int, QSocketNotifier]] = {}
         self.denied = 0
+        self._buttons: dict[str, tuple[int, ...]] = {}
         self._timer = QTimer(self, interval=rescan_ms, timeout=self.scan)
 
     def start(self):
@@ -109,9 +122,12 @@ class PointerMonitor(QObject):
         notifier = QSocketNotifier(fd, QSocketNotifier.Type.Read, self)
         notifier.activated.connect(lambda *_: self._read(path))
         self.devices[path] = (fd, notifier)
+        # touchpads report every finger landing as BTN_TOUCH: only physical clicks count there
+        self._buttons[path] = (BTN_LEFT,) if is_touchpad(fd) else POINTER_BUTTONS
 
     def _close(self, path):
         fd, notifier = self.devices.pop(path)
+        self._buttons.pop(path, None)
         notifier.setEnabled(False)
         notifier.deleteLater()
         try:
@@ -133,10 +149,11 @@ class PointerMonitor(QObject):
         if not data:
             self._close(path)
             return
+        buttons = self._buttons.get(path, POINTER_BUTTONS)
         press = False
         for off in range(0, len(data) - _EVENT.size + 1, _EVENT.size):
             _, _, etype, code, value = _EVENT.unpack_from(data, off)
-            if etype == EV_KEY and code in POINTER_BUTTONS and value == 1:
+            if etype == EV_KEY and code in buttons and value == 1:
                 press = True
         if press:
             self.pressed.emit()

@@ -105,7 +105,14 @@ def set_autostart(enabled: bool):
     if not enabled:
         path.unlink(missing_ok=True)
         return
-    exe = shutil.which("linux-keyboard") or f"{sys.executable} -m linux_keyboard"
+    from pathlib import Path
+    pkg_parent = Path(__file__).resolve().parents[1]
+    # <prefix>/lib/linux-keyboard/linux_keyboard/app.py -> <prefix>/bin/linux-keyboard (sets PYTHONPATH)
+    launcher = pkg_parent.parent.parent / "bin" / "linux-keyboard"
+    if pkg_parent.name == "linux-keyboard" and launcher.is_file():
+        exe = str(launcher)
+    else:
+        exe = shutil.which("linux-keyboard") or f"env PYTHONPATH={pkg_parent} {sys.executable} -m linux_keyboard"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("[Desktop Entry]\nType=Application\nName=Linux Keyboard\n"
                     f"Exec={exe}\nIcon=linux-keyboard\nTerminal=false\nNoDisplay=true\n"
@@ -231,8 +238,8 @@ class KeyboardApp(QObject):
             self._setup_pointer()
         if key in ("reserve_space", "*"):
             self._update_reserve()
-        if key == "autostart":
-            set_autostart(bool(value))
+        if key in ("autostart", "*"):
+            set_autostart(bool(self.cfg.get("autostart")))
         if key == "clipboard_history_size":
             self.clip_history.size = int(value)
         if key in ("show_suggestions", "incognito", "learn_words", "toolbar_suggestions"):
@@ -283,7 +290,7 @@ class KeyboardApp(QObject):
         if manual:
             self._manual_hide_at = time.monotonic()
         self.shown_by = None
-        if self.window.isVisible() and not self._hiding:
+        if self.window.isVisible() and not (self._hiding and self.window.animating()):
             self._hiding = True
 
             def done():
@@ -820,6 +827,12 @@ class KeyboardApp(QObject):
         if getattr(self, "pointer", None) is not None:
             self.pointer.stop()
         if getattr(self, "kwin", None) is not None:
+            if self.window.isVisible():
+                self.window.hide()              # the script restores the windows on windowRemoved
+                self.qapp.sync()
+                loop = QEventLoop()
+                QTimer.singleShot(150, loop.quit)
+                loop.exec()
             self.kwin.unload()
         try:
             self.qapp.clipboard().dataChanged.disconnect(self._clipboard_changed)

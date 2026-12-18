@@ -92,6 +92,11 @@ class LongPressButton(QPushButton):
         if not self._fired:
             super().nextCheckState()
 
+    def mouseMoveEvent(self, e):
+        if self._fired:          # long press already handled: don't let Qt re-press the button
+            return
+        super().mouseMoveEvent(e)
+
     def mouseReleaseEvent(self, e):
         if self._fired:
             self._timer.stop()
